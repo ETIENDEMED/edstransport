@@ -1,3 +1,4 @@
+const {requireCustomerAccess}=require('./customer-access');
 const Stripe=require('stripe');
 const {createHash}=require('node:crypto');
 const {zones,normalizePostal,zoneFor,routeFare}=require('./ride-fares');
@@ -162,7 +163,10 @@ function payments(db,region){
     return {id,kind,ref,status,baseCents,taxCents,tipCents,totalCents,method:method||null,methods,paymentNotes,fulfillment,invoice:invoice||null,fare:fare||null};
   }
   const quoteEdFare=call(async(data,auth)=>customerView(await getOrCreate('trip',data.ref,auth,data)),{admin:true});
-  const getEdPayment=call(async(data,auth)=>customerView(await getOrCreate(data.kind,data.ref,auth)),{});
+  const getEdPayment=call(async(data,auth)=>{
+    requireCustomerAccess(auth);
+    return customerView(await getOrCreate(data.kind,data.ref,auth));
+  });
   const setEdPaymentSettings=call(async(data,auth)=>{
     if(!Array.isArray(data.methods)||data.methods.some(method=>!methods.includes(method))) fail('invalid-argument','Choose supported payment methods.');
     const commissions=Object.fromEntries(groups.map(group=>[group,cents(data.commissions?.[group],10000)]));
@@ -238,6 +242,7 @@ function payments(db,region){
     return appOrigin()+'/pay/?kind='+payment.kind+'&ref='+encodeURIComponent(payment.ref)+'&return='+state;
   }
   const beginEdPayment=call(async(data,auth)=>{
+    requireCustomerAccess(auth);
     if(online(data.method)) appOrigin();
     const payment=await reserve(data,auth);
     if(payment.status!=='checkout') return {status:payment.status,method:payment.method,notes:payment.paymentNotes?.[payment.method]||''};
@@ -319,6 +324,7 @@ function payments(db,region){
     return 'paid';
   }
   const captureEdPayPal=call(async(data,auth)=>{
+    requireCustomerAccess(auth);
     if(!validId(data.id)) fail('invalid-argument','Invalid payment reference.');
     const payment=(await records.doc(data.id).get()).data();
     if(payment?.customerId!==auth.uid) fail('permission-denied','Payment unavailable.');

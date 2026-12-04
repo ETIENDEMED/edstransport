@@ -1,4 +1,5 @@
 import {firebaseConfig} from './config.js';
+import {canOpenCustomerData,useSessionAuth} from './customer-access.js';
 
 const paths = {
   car:'<path d="m5 16-1 2v2m15-4 1 2v2M3 13l2-5a2 2 0 0 1 2-1h10a2 2 0 0 1 2 1l2 5v4H3zM6 13h2m8 0h2"/>',
@@ -45,7 +46,8 @@ const main = document.querySelector('main');
 if(route==='home'){
   main.innerHTML = `<section class="hero"><div class="wrap hero-inner"><div class="hero-copy"><div class="eyebrow">Springbrook · Penhold · Central Alberta</div><h1>Request a Ride <br><span>with ED’S</span></h1><p>Book a ride across town, schedule transportation to an appointment, or plan your next airport trip.</p>${button('/book/', 'Request a Ride')}${button('/book/?service=scheduled', 'Schedule a Ride','ghost')}</div><img class="mobile-car" src="/eds-corolla.webp" alt="ED’s branded black Toyota Corolla" width="1672" height="941">${form}</div></section><section class="strip"><div class="wrap"><span>${icon('pin')} Alberta focused</span><span>${icon('clock')} Scheduled rides</span><span>${icon('people')} Community first</span></div></section><section class="section"><div class="wrap"><div class="center"><div class="eyebrow">Our services</div><h2>Find the right ride</h2><p class="intro">Book local, scheduled, airport, medical or out-of-town transportation. Delivery services are also available.</p></div><div class="cards">${services.map(card).join('')}</div></div></section><section class="section pale"><div class="wrap split"><div class="copy"><div class="eyebrow">Our mission</div><h2>Connecting Central Alberta.</h2><p class="intro">ED’S helps bridge gaps in rural transit with safe, dependable rides at fair, transparent prices. We help workers, students, and neighbours across Red Deer County and nearby communities get to work, school, and essential errands so they can stay connected and independent.</p>${button('/about/','Meet ED’s','blue')}</div>${communityPhotos}</div></section>`;
 }else if(route==='account'){
-  showAccount();
+  import('./customer-account.js').then(({mountCustomerAccount})=>mountCustomerAccount(main))
+    .catch(()=>{main.textContent='Customer accounts could not load. Please try again.';});
 }else if(pages[route]){
   const [title,heading,lead,body]=pages[route];
   document.title=`${title} | ED’S Transport & Delivery`;
@@ -146,8 +148,16 @@ async function openSubmission(form,collection,values){
     const [{initializeApp,getApps},auth,db]=await Promise.all([import(base+'firebase-app.js'),import(base+'firebase-auth.js'),import(base+'firebase-firestore.js')]);
     const app=getApps()[0] || initializeApp(firebaseConfig);
     const account=auth.getAuth(app);
-    await account.authStateReady();
+    await useSessionAuth(auth,account);
     const user=account.currentUser || (await auth.signInWithPopup(account,new auth.GoogleAuthProvider())).user;
+    if(!await canOpenCustomerData(auth,user)){
+      status.textContent='Verify your email before submitting. ';
+      const verify=document.createElement('a');
+      verify.href='/account/';
+      verify.textContent='Open your account';
+      status.append(verify);
+      return;
+    }
     const store=db.getFirestore(app);
     const fingerprint=JSON.stringify([user.uid,values]);
     let attempt=submissionAttempts.get(form);
@@ -179,71 +189,4 @@ async function openSubmission(form,collection,values){
   }catch(error){
     status.textContent=error.code==='auth/popup-closed-by-user'?'Sign in to continue.':'The request could not be submitted. Please try again.';
   }finally{submit.disabled=false;}
-}
-
-function showAccount(){
-  const signup=new URLSearchParams(location.search).get('mode')==='signup';
-  const title=signup?'Sign Up':'Sign In';
-  const next=new URLSearchParams(location.search).get('next');
-  let nextPayment=null;
-  if(next){
-    try{const target=new URL(next,location.origin);
-      if(target.origin===location.origin&&target.pathname==='/pay/') nextPayment=target.pathname+target.search;
-    }catch{}
-  }
-  document.title=title+' | ED’S Transport & Delivery';
-  main.innerHTML=`<section class="section pale"><div class="wrap account-page"><h1>${title}</h1><div class="contact-form" id="account-panel"></div></div></section>`;
-  const panel=document.getElementById('account-panel');
-  if(!firebaseConfig){
-    panel.innerHTML='<p role="status">Customer accounts are unavailable on this preview.</p>'+button('/book/','Request a Ride','blue');
-    return;
-  }
-  panel.innerHTML='<p role="status">Loading customer account…</p>';
-  const base='https://www.gstatic.com/firebasejs/11.10.0/';
-  Promise.all([import(base+'firebase-app.js'),import(base+'firebase-auth.js')]).then(([apps,sdk])=>{
-    const auth=sdk.getAuth(apps.getApps()[0]||apps.initializeApp(firebaseConfig));
-    sdk.onAuthStateChanged(auth,user=>{
-      if(user){
-        panel.innerHTML='<p>You’re signed in.</p>'+button('/book/','Request a Ride','blue')+'<button class="btn outline-account" type="button" id="account-exit">Sign Out</button><p class="status" role="status"></p>';
-        panel.querySelector('#account-exit').onclick=()=>sdk.signOut(auth).catch(()=>{panel.querySelector('.status').textContent='Sign-out failed. Please try again.';});
-        if(nextPayment){
-          const link=document.createElement('a');link.href=nextPayment;link.className='btn blue';link.textContent='Continue to payment';
-          panel.querySelector('p').after(link);
-        }
-        return;
-      }
-      panel.innerHTML=`<form id="customer-auth"><label>Email<input name="email" type="email" autocomplete="email" required></label>
-        <label>Password<input name="password" type="password" autocomplete="${signup?'new-password':'current-password'}" ${signup?'minlength="8"':''} required></label>
-        <button class="btn blue" type="submit">${title}</button><button class="btn outline-account" type="button" id="account-google">Continue with Google</button>
-        <p class="status" role="status"></p></form><p class="account-switch">${signup?'Already have an account? <a href="/account/">Sign In</a>':'New to ED’S? <a href="/account/?mode=signup">Sign Up</a>'}</p>`;
-      if(nextPayment){
-        const toggle=panel.querySelector('.account-switch a');
-        const switchUrl=new URL(toggle.href);
-        switchUrl.searchParams.set('next',nextPayment);
-        toggle.href=switchUrl.href;
-      }
-      const form=panel.querySelector('form');
-      async function authenticate(action){
-        const buttons=[...form.querySelectorAll('button')];
-        if(buttons.some(button=>button.disabled)) return;
-        buttons.forEach(button=>button.disabled=true);
-        const status=form.querySelector('.status');
-        status.textContent='';
-        try{await action();}
-        catch(error){
-          const messages={'auth/email-already-in-use':'An account already uses this email. Sign in instead.',
-            'auth/invalid-credential':'Check your email and password, then try again.',
-            'auth/popup-closed-by-user':'The sign-in window was closed.',
-            'auth/weak-password':'Choose a stronger password.'};
-          status.textContent=messages[error.code]||'Unable to continue. Please try again.';
-        }finally{buttons.forEach(button=>button.disabled=false);}
-      }
-      form.onsubmit=event=>{
-        event.preventDefault();
-        const {email,password}=Object.fromEntries(new FormData(form));
-        authenticate(()=>signup?sdk.createUserWithEmailAndPassword(auth,email.trim(),password):sdk.signInWithEmailAndPassword(auth,email.trim(),password));
-      };
-      panel.querySelector('#account-google').onclick=()=>authenticate(()=>sdk.signInWithPopup(auth,new sdk.GoogleAuthProvider()));
-    });
-  }).catch(()=>{panel.textContent='Customer accounts could not load. Please try again.';});
 }

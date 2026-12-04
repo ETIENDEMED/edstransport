@@ -1,4 +1,5 @@
 import {firebaseConfig} from './config.js';
+import {canOpenCustomerData,useSessionAuth} from './customer-access.js';
 const admin=location.pathname.startsWith('/payments-admin');
 const preview=!firebaseConfig;
 const root=document.getElementById('finance');
@@ -58,6 +59,10 @@ function checkout(){
  const next=p.status==='checkout'?btn('Resume checkout','data-action="resume"','engage')+btn('Refresh status','data-action="refresh"','outline'):
    p.status==='awaiting_collection'?'<p>'+e(p.paymentNotes?.[p.method]||'ED’S will confirm the payment after verifying receipt.')+'</p>'+(p.invoice?'<p>Invoice '+e(p.invoice.number)+' · Due '+e(p.invoice.dueDate)+'</p>':'')+btn('Refresh status','data-action="refresh"','outline'):'';
  return intro+`<div class="finance-columns">${find}${panel('Amount due',`<p class="finance-reference">${e(p.ref)} · ${tag(messages[p.status]||p.status)}</p>${summary(p)}<div class="actions">${next}</div>`)}</div>${choices}`;
+}
+function verificationRequired(){
+ const next='/account/?next='+encodeURIComponent('/pay/'+location.search);
+ return panel('Verify your account',`<p>Verify your email to see and pay your balance.</p><a class="btn blue" href="${e(next)}">Open My Account</a>`);
 }
 function signIn(){
  const link='/account/?next='+encodeURIComponent('/pay/'+location.search);
@@ -120,7 +125,7 @@ function staff(){
  <div class="actions">${Object.entries(pages).map(([key,title])=>btn(title,'data-tab="'+key+'" aria-current="'+(key===state.tab?'page':'false')+'"',key===state.tab?'blue':'outline')).join('')}</div><div class="ops-section">${{overview,settings,rideFares,manage,payout}[state.tab]()}</div>`;
 }
 function render(){
- const body=!state.ready?'<p role="status">Loading…</p>':!state.user&&!preview?signIn():admin?staff():checkout();
+ const body=!state.ready?'<p role="status">Loading…</p>':!state.user&&!preview?signIn():admin?staff():(preview||state.customerVerified?checkout():verificationRequired());
  root.innerHTML=heading()+`<main id="main" class="finance-wrap">${preview?'<div class="ops-banner"><strong>Demo payments</strong><span>Sample data. No money is collected or transferred.</span></div>':''}<p class="ops-message ${state.bad?'':'good'}" id="finance-notice" role="status">${e(state.notice)}</p>${body}</main>`;
 }
 function note(message='',bad=false){
@@ -138,7 +143,9 @@ const amount=(value,max=1000000)=>{
 async function readPayment(){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(state.ref)) throw Error('Enter a valid booking or order reference.');
  if(preview){state.payment={...basePay,kind:state.kind,fulfillment:state.kind==='trip'?'ride':'delivery',ref:state.ref,id:state.kind+'_'+state.ref};return;}
- state.payment=await api.call('getEdPayment',{kind:state.kind,ref:state.ref});
+ const uid=state.user?.uid;
+ const payment=await api.call('getEdPayment',{kind:state.kind,ref:state.ref});
+ if(uid&&state.user?.uid===uid&&api.auth.currentUser?.uid===uid) state.payment=payment;
 }
 const loadTotals=async()=>{
  if(preview) return;
@@ -148,7 +155,7 @@ const loadTotals=async()=>{
 async function refreshPayment(){
  if(preview) return;
  await readPayment();
- if(params.get('return')==='paypal'&&params.get('token')&&state.payment.method==='paypal'&&state.payment.status==='checkout'){
+ if(params.get('return')==='paypal'&&params.get('token')&&state.payment?.method==='paypal'&&state.payment.status==='checkout'){
    await api.call('captureEdPayPal',{id:state.payment.id,token:params.get('token')});
    await readPayment();
  }
@@ -177,9 +184,10 @@ async function initialize(){
    const app=appSdk.initializeApp(firebaseConfig),auth=authSdk.getAuth(app),store=db.getFirestore(app);
    const functions=fn.getFunctions(app,'northamerica-northeast1');
    api={auth,authSdk,db,store,call:async(name,data)=>(await fn.httpsCallable(functions,name)(data)).data};
+   await useSessionAuth(authSdk,auth);
    authSdk.onAuthStateChanged(auth,async user=>{
      stops.forEach(stop=>stop());stops=[];
-     Object.assign(state,{user,owner:false,ready:true,payment:null,records:[],allocations:[],totals:{},settings:null,fareConfig:null,routeInfo:null,routeRef:null,selected:null,payoutId:null,notice:''});
+     Object.assign(state,{user,owner:false,ready:true,payment:null,records:[],allocations:[],totals:{},settings:null,customerVerified:false,fareConfig:null,routeInfo:null,routeRef:null,selected:null,payoutId:null,notice:''});
      render();
      if(!user)return;
      try{
@@ -193,7 +201,12 @@ async function initialize(){
          state.settings=settings.data();state.fareConfig=fares.data();
          recentWatch('payments','records');recentWatch('paymentAllocations','allocations');
          await loadTotals();
-       }else if(state.ref) await refreshPayment();
+       }else{
+         const allowed=await canOpenCustomerData(authSdk,user);
+         if(auth.currentUser?.uid!==user.uid)return;
+         state.customerVerified=allowed;
+         if(allowed&&state.ref) await refreshPayment();
+       }
        if(auth.currentUser?.uid===user.uid) render();
      }catch(error){if(auth.currentUser?.uid===user.uid)note(error.message,true);}
    });

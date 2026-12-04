@@ -200,3 +200,13 @@ Code review was against the website source at revision `6a0e5f5e6c22222d37a94626
 | Scale and maintainability | Firestore details reach directly into UI and business transitions. | Customer trip reads begin at `customer/lib/main.dart:822`; several portal screens also access Firestore directly. Extract shared client interfaces, replace mutating calls with versioned authenticated operations, and move ownership and lifecycle controls to PostgreSQL policies and transactions. |
 
 Protect the migration with a CI workflow for web smoke checks, Flutter lint and tests, SQL policy tests, and provider-event replay cases. The current smoke scripts are workspace fixtures, so move the critical paths into the eventual project repository once the owner selects it.
+
+### Customer account access
+
+The web account page displays the signed-in customer’s profile, rides and marketplace orders. Phone and supported provider sign-ins retain access. Password accounts must verify their email before they can access private data or create bookings and orders. The updated Flutter app includes verification and resend controls.
+
+Firestore checks both session eligibility and record ownership. Customer payment and order operations repeat the eligibility check in Cloud Functions. Use the same Firebase project for the web and mobile apps so they see the same records. The static site contains no customer records and does not fetch private records before authentication. Netlify applies the response headers in `website/_headers`.
+
+Ship the updated Flutter app and website verification flow before tightening rules for an existing live Firebase project. Enable Firebase email/password sign-in, email verification, and email enumeration protection. Add the deployed web origin to Firebase Auth’s authorized domains, then test Google sign-in and payment return links with the deployed browser headers. The repository keeps `website/config.js` in unconfigured preview mode.
+
+Run the rules tests with `npm ci --prefix firebase/tests`, then from `firebase/` run `firebase emulators:exec --project demo-eds --only firestore "npm --prefix tests test"`.
