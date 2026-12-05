@@ -77,7 +77,7 @@ class EdsApp extends StatelessWidget {
       ),
     ),
     home: StreamBuilder<User?>(
-      stream: auth.authStateChanges(),
+      stream: auth.idTokenChanges(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Scaffold(
@@ -87,9 +87,104 @@ class EdsApp extends StatelessWidget {
         final user = snapshot.data;
         return user == null
             ? const SignIn()
-            : Dashboard(key: ValueKey(user.uid), user: user);
+            : CustomerEntrance(key: ValueKey(user.uid), user: user);
       },
     ),
+  );
+}
+
+class CustomerEntrance extends StatefulWidget {
+  const CustomerEntrance({required this.user, super.key});
+  final User user;
+
+  @override
+  State<CustomerEntrance> createState() => _CustomerEntranceState();
+}
+
+class _CustomerEntranceState extends State<CustomerEntrance> {
+  late Future<bool> access = canOpen();
+  bool busy = false;
+
+  Future<bool> canOpen() async {
+    final token = await widget.user.getIdTokenResult();
+    return token.claims?['email_verified'] == true ||
+        const {
+          'google.com',
+          'apple.com',
+          'facebook.com',
+          'phone',
+        }.contains(token.signInProvider);
+  }
+
+  Future<void> run(Future<void> Function() operation) async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await operation();
+    } catch (_) {
+      if (mounted) notify(context, 'Unable to complete that step. Try again.');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<bool>(
+    future: access,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      }
+      if (snapshot.data == true) {
+        return Dashboard(key: ValueKey(widget.user.uid), user: widget.user);
+      }
+      return Scaffold(
+        appBar: AppBar(title: const Text('My account')),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  snapshot.hasError
+                      ? 'Couldn’t check your account access.'
+                      : 'Verify your email to open your customer account.',
+                ),
+                if (!snapshot.hasError)
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => run(() async {
+                            await widget.user.sendEmailVerification();
+                            if (context.mounted) {
+                              notify(context, 'Verification email sent.');
+                            }
+                          }),
+                    child: const Text('Send verification email'),
+                  ),
+                FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                          await widget.user.reload();
+                          await widget.user.getIdToken(true);
+                          if (mounted) setState(() => access = canOpen());
+                        }),
+                  child: Text(
+                    snapshot.hasError ? 'Try again' : 'I’ve verified my email',
+                  ),
+                ),
+                TextButton(
+                  onPressed: busy ? null : () => run(auth.signOut),
+                  child: const Text('Sign out'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    },
   );
 }
 

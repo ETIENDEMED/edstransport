@@ -1,3 +1,4 @@
+const {requireCustomerAccess}=require('./customer-access');
 const {getStorage}=require('firebase-admin/storage');
 const {FieldValue,Timestamp}=require('firebase-admin/firestore');
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
@@ -163,6 +164,7 @@ function marketplace(db,region){
     return {id:key};
   });
   const createMarketOrder=call(async(data,auth)=>{
+    requireCustomerAccess(auth);
     const {storeId,orderId,mode}=data;
     if(!id.test(storeId||'')||!uuid.test(orderId||'')||!['delivery','pickup'].includes(mode)
       || !Array.isArray(data.lines)||!data.lines.length||data.lines.length>20) fail('invalid-argument','Check the order details.');
@@ -243,6 +245,7 @@ function marketplace(db,region){
     return {status:data.status};
   });
   const rateMarketOrder=call(async(data,auth)=>{
+    requireCustomerAccess(auth);
     if(!uuid.test(data.id||'')) fail('invalid-argument','Invalid order reference.');
     const rating=integer(data.rating,1,5), text=string(data.text??'',600,false);
     await db.runTransaction(async tx=>{

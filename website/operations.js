@@ -1,4 +1,5 @@
 import {firebaseConfig} from './config.js';
+import {useSessionAuth} from './customer-access.js';
 
 const staff=location.pathname.startsWith('/admin');
 const title=staff?'Admin Console':'Driver Portal';
@@ -330,6 +331,7 @@ async function setup(){
     const auth=authSdk.getAuth(app), store=db.getFirestore(app),storage=storageSdk.getStorage(app);
     const fns=functions.getFunctions(app,'northamerica-northeast1');
     api={authSdk,auth,db,store,storageSdk,storage,run:async(name,data)=>(await functions.httpsCallable(fns,name)(data)).data};
+    await useSessionAuth(authSdk,auth);
     authSdk.onAuthStateChanged(auth,session);
   }catch(error){show('Unable to connect to Firebase. Check the web configuration.',true);if(!document.getElementById('portal-notice')) root.querySelector('[role=status]').textContent=state.notice;}
 }
