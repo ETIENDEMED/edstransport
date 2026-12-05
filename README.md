@@ -19,7 +19,11 @@ Create or select the business-owned Firebase project with billing enabled for Cl
 
 ## Website
 
-Set `website/config.js` to the Firebase web SDK configuration and add your website host to Firebase Authentication’s authorized domains. Serve `website/` at the site root on an HTTPS static host. The hosted Sites copy ships in browse-only mode until a Firebase project is connected. Form submissions require Google sign-in and share the app’s trip records. Inquiries are written to Firestore for authorized staff to retrieve.
+Copy the business Firebase web app’s SDK configuration from Project settings → Your apps. In Netlify, set the JSON object as `PUBLIC_FIREBASE_WEB_CONFIG` in the build environment for the intended deploy context. The SDK object is public client configuration. Store service account credentials, OAuth client secrets and payment keys separately in their server environments.
+
+The Netlify build runs `node scripts/build-website.mjs` and publishes `dist/`. A build without Firebase settings serves the browse-only website. For a context intended to serve customer accounts, set `REQUIRE_FIREBASE_WEB_CONFIG=true` so a missing setting fails the build. Manual Netlify uploads must use the generated `dist/` because manual deploys skip the build command.
+
+In Firebase Authentication, enable Email/Password and Google sign-in, turn on email enumeration protection when available, and authorize the exact Netlify staging and customer hosts that should support sign-in. Use a separate Firebase project for staging. Check that the business Firebase project and the web configuration identify the same project before deploying rules or functions. Bookings and profiles use the same Firebase customer ID as the mobile app.
 
 ## Flutter
 
@@ -53,7 +57,7 @@ The responsive driver portal is at `/driver/` and the admin console is at `/admi
 
 ### Connect the live system
 
-1. Enable Firebase Authentication Email/Password and Cloud Storage in the same project. In web `config.js`, set the Firebase web app configuration, including `storageBucket`. Add the website origin to Authentication's authorized domains and configure the storage bucket to allow browser reads from the portal's HTTPS origin. The console uses authenticated Storage downloads for private documents.
+1. Enable Firebase Authentication Email/Password and Cloud Storage in the same project. Include `storageBucket` in `PUBLIC_FIREBASE_WEB_CONFIG`. Add the website origin to Authentication's authorized domains and configure the storage bucket to allow browser reads from the portal's HTTPS origin. The console uses authenticated Storage downloads for private documents.
 2. Install dependencies with `npm ci --prefix functions` from the `firebase/` directory. Deploy the updated components using `firebase deploy --project YOUR_PROJECT_ID --only firestore,storage,functions`. Firebase deploys the schedule that revisits offers and upcoming bookings. If Functions resolves a different bucket, set `DRIVER_DOCUMENTS_BUCKET` in `firebase/functions/.env.YOUR_PROJECT_ID` to the same bucket used by the portal.
 3. Assign the dispatch and admin roles through a trusted Firebase Admin SDK environment. Use the `driverAdmin: true` custom claim for application review, activation, payment entry and dispatch. Use `dispatcher: true` for dispatch alone. Preserve existing claims when granting roles. Role changes require signing in again or refreshing the user's ID token.
 4. Serve the portal from an authorized HTTPS origin. The deployed Sites copy is owner-private, so a live rollout to drivers and staff requires an approved site audience or an alternate static host.
@@ -82,7 +86,7 @@ The customer storefront is `/marketplace/`, the merchant portal is `/merchant/`,
 
 ### Enable live operation
 
-1. Configure the Firebase web SDK through `website/config.js`, including `storageBucket`, and enable Email/Password Authentication. Enable Google sign-in if you intend to offer Google login in the customer storefront. Add the HTTPS host as an authorized Firebase Authentication domain and configure the Storage bucket's CORS policy for authenticated document downloads from it.
+1. Include `storageBucket` in `PUBLIC_FIREBASE_WEB_CONFIG` and enable Email/Password Authentication. Enable Google sign-in if you intend to offer Google login in the customer storefront. Add the HTTPS host as an authorized Firebase Authentication domain and configure the Storage bucket's CORS policy for authenticated document downloads from it.
 2. Deploy the included Firebase rules, indexes, functions, and existing dispatch scheduler with `firebase deploy --project YOUR_PROJECT_ID --only firestore,storage,functions`. If Functions uses a custom bucket, set `MERCHANT_DOCUMENTS_BUCKET` to the same bucket as the web SDK. The functions default to the configured Firebase bucket.
 3. A trusted operator adds the `merchantAdmin: true` Firebase custom claim to authorized reviewers, retaining their existing claims. An administrator verifies six application checks before approval. Business licence, banking evidence and menu files are held under private authenticated Storage paths. The GST number and contact details stay in the private application record. Submit a void cheque or direct deposit form for the banking evidence and never collect banking passwords.
 4. Approved merchants create catalog entries in the editor using their source menu. They set pickup and delivery options, delivery fee, Alberta hours and scheduling, optional automatic percentage discount, photos, and available stock. When their catalog is ready, they enable order intake. The onboarding menu attachment is review evidence and is not imported automatically.
@@ -207,6 +211,8 @@ The web account page displays the signed-in customer’s profile, rides and mark
 
 Firestore checks both session eligibility and record ownership. Customer payment and order operations repeat the eligibility check in Cloud Functions. Use the same Firebase project for the web and mobile apps so they see the same records. The static site contains no customer records and does not fetch private records before authentication. Netlify applies the response headers in `website/_headers`.
 
-Ship the updated Flutter app and website verification flow before tightening rules for an existing live Firebase project. Enable Firebase email/password sign-in, email verification, and email enumeration protection. Add the deployed web origin to Firebase Auth’s authorized domains, then test Google sign-in and payment return links with the deployed browser headers. The repository keeps `website/config.js` in unconfigured preview mode.
+Ship the updated Flutter app and website verification flow before tightening rules for an existing live Firebase project. Once staging is deployed, check email delivery and Google sign-in against its authorized origin. Confirm that the payment return page opens the signed-in customer's own booking and that the hosted account page sends `Cache-Control: no-store`.
 
 Run the rules tests with `npm ci --prefix firebase/tests`, then from `firebase/` run `firebase emulators:exec --project demo-eds --only firestore "npm --prefix tests test"`.
+
+For the browser check, run `npm exec --prefix firebase/tests -- playwright install chromium` once, then from `firebase/` run `firebase emulators:exec --project demo-eds --only auth,firestore "npm --prefix tests run test:web"`. The test uses a demo Firebase project and local emulators for signup, email verification, profile editing and persistence, booking, history, sign-out, and a second customer's account. Set `CHROMIUM_EXECUTABLE_PATH` to use an installed Chromium browser. For a managed test network whose CA is available to Node but absent from Chromium, set `PLAYWRIGHT_ASSETS_USE_NODE_TRUST=true` to load the public SDK and fonts using Node's TLS configuration.
