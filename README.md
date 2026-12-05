@@ -169,11 +169,11 @@ This is the transition setup. The current website and client apps still use the 
 
 ### Netlify hosting
 
-The included `netlify.toml` publishes only `website/` from the platform root. Keep the backend source, local environment files, credentials, and mobile signing assets outside that directory.
+The included `netlify.toml` publishes `dist/`, which contains the static website and public client configuration.
 
 - In a trusted working environment, run `netlify login` and authorize the intended ED’S account in the provider’s browser. For automation use a protected `NETLIFY_AUTH_TOKEN` and an explicit `NETLIFY_SITE_ID` in the environment. Keep both outside source.
-- If an ED’S staging site already exists, run `netlify link --id SITE_ID` and `netlify status` from this platform root. Link the intended site before a deploy. Use `netlify deploy --no-build` for a draft after selecting the authorized audience. Check ride booking, account sign-in, payment return links and admin access on that origin.
-- Store this complete platform in an ED’S-controlled Git repository for continuous deployment. Use isolated preview and production environments, enforce server permissions even if a preview is private, and keep the current site available until cutover is explicitly approved.
+- For continuous deployment, open the existing Netlify staging project, go to Project configuration → Build & deploy → Continuous deployment, and link the GitHub repository `ETIENDEMED/edstransport`. Scope the Netlify GitHub App to this repository. Set the appropriate Firebase settings for staging before publishing an authenticated build.
+- For a manual draft, link the intended site with `netlify link --id SITE_ID` and verify it with `netlify status`. Run the website build first and upload it with `netlify deploy --no-build --dir=dist`. Check ride booking, account sign-in, payment return links and admin access on that origin.
 
 ### Supabase project access
 

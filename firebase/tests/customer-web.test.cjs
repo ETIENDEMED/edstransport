@@ -131,6 +131,12 @@ test('signup, email verification, profile and private ride history', {timeout: 9
   await button('Sign Out').click();
   await heading('Sign In').waitFor();
   assert.equal(await page.getByText('Test Rider One').count(), 0);
+  await credentials(email);
+  await button('Sign In').click();
+  await heading('My Account').waitFor();
+  await page.waitForFunction(() => document.querySelector('input[name="name"]')?.value === 'Test Rider One');
+  await button('Sign Out').click();
+  await heading('Sign In').waitFor();
 
   await page.goto(origin + '/account/?mode=signup');
   const otherEmail = 'other-' + Date.now() + '@example.test';
