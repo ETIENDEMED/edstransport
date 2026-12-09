@@ -1,8 +1,10 @@
-import {cp, readFile, rm, writeFile} from 'node:fs/promises';
+import {cp, readFile, readdir, rm, writeFile} from 'node:fs/promises';
 
 const source = new URL('../website/', import.meta.url);
 const output = new URL('../dist/', import.meta.url);
 const setting = 'PUBLIC_FIREBASE_WEB_CONFIG';
+const customerOnly = process.env.EDS_CUSTOMER_ONLY === 'true';
+const staffRoutes = new Set(['admin', 'driver', 'merchant', 'merchant-admin', 'payments-admin', 'project-files', 'operations.js']);
 const required = ['apiKey', 'authDomain', 'projectId', 'appId'];
 const allowed = new Set([...required, 'storageBucket', 'messagingSenderId', 'measurementId', 'databaseURL']);
 const hostname = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
@@ -39,8 +41,22 @@ try {
 }
 
 await rm(output, {recursive: true, force: true});
-await cp(source, output, {recursive: true});
-await writeFile(new URL('config.js', output), `export const firebaseConfig = ${JSON.stringify(config)};\n`);
+await cp(source, output, {
+  recursive: true,
+  filter: path => !customerOnly || !staffRoutes.has(path.split('/').at(-1))
+});
+await writeFile(new URL('config.js', output),
+  `export const firebaseConfig = ${JSON.stringify(config)};\nexport const customerOnly = ${customerOnly};\n`);
+
+if (customerOnly) {
+  for (const path of await readdir(output, {recursive: true})) {
+    if (!path.endsWith('.html')) continue;
+    const file = new URL(path, output);
+    const page = await readFile(file, 'utf8');
+    const customerPage = page.replace('<a href="/driver/">Drive with ED’S</a>', '');
+    if (customerPage !== page) await writeFile(file, customerPage);
+  }
+}
 
 if (config && !config.authDomain.endsWith('.firebaseapp.com')) {
   const file = new URL('_headers', output);

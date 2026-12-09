@@ -19,7 +19,7 @@ test('signup, email verification, profile and private ride history', {timeout: 9
     apiKey: 'demo-key', authDomain: projectId + '.firebaseapp.com', projectId, appId: '1:123:web:abc123'
   };
   execFileSync(process.execPath, ['scripts/build-website.mjs'], {
-    cwd: root, env: {...process.env, PUBLIC_FIREBASE_WEB_CONFIG: JSON.stringify(config)}
+    cwd: root, env: {...process.env, EDS_CUSTOMER_ONLY:'true', PUBLIC_FIREBASE_WEB_CONFIG: JSON.stringify(config)}
   });
 
   const headersFile = await readFile(path.join(root, 'dist/_headers'), 'utf8');
@@ -56,6 +56,22 @@ test('signup, email verification, profile and private ride history', {timeout: 9
       });
     });
   }
+  await context.route(cdn + 'firebase-firestore.js', route => {
+    const sdk = cdn + 'firebase-firestore.js?eds-test-sdk';
+    return route.fulfill({
+      contentType:'text/javascript',
+      headers:{'access-control-allow-origin':'*'},
+      body:`export * from '${sdk}';
+        import {setDoc as write} from '${sdk}';
+        export function setDoc(ref, data, ...options) {
+          if (ref.path.startsWith('trips/') && sessionStorage.getItem('fail-ride-once')) {
+            sessionStorage.removeItem('fail-ride-once');
+            throw new Error('Simulated write failure');
+          }
+          return write(ref, data, ...options);
+        }`
+    });
+  });
   // Adapt only the Firebase connection endpoints for the local test. The application and SDK otherwise run unchanged.
   await context.route(origin + '/config.js', async route => {
     const response = await route.fetch();
@@ -81,6 +97,16 @@ test('signup, email verification, profile and private ride history', {timeout: 9
   const password = 'Demo-rider-53174';
   const heading = name => page.getByRole('heading', {name, exact:true});
   const button = name => page.getByRole('button', {name, exact:true});
+  const pickup = page.getByLabel('Pickup address', {exact:true});
+  const destination = page.getByLabel('Destination address', {exact:true});
+  const pickupPostal = page.getByLabel('Pickup postal code');
+  const destinationPostal = page.getByLabel('Destination postal code');
+  const review = button('Review ride request');
+  async function verifyPostalLayout(stacked) {
+    const from = await pickupPostal.boundingBox();
+    const to = await destinationPostal.boundingBox();
+    assert.ok(stacked ? to.y > from.y : to.x > from.x && from.y === to.y);
+  }
   async function credentials(address) {
     await page.getByLabel('Email', {exact:true}).fill(address).catch(error => {
       throw new Error('Sign-in form did not load. ' + errors.join(' | '), {cause:error});
@@ -101,7 +127,25 @@ test('signup, email verification, profile and private ride history', {timeout: 9
     await heading('My Account').waitFor();
   }
 
-  await page.goto(origin + '/account/?mode=signup');
+  assert.equal((await page.goto(origin + '/')).status(), 200);
+  await heading('Plan your ride').waitFor();
+  await verifyPostalLayout(false);
+  assert.equal((await fetch(origin+'/airport/')).status, 200);
+  assert.equal((await fetch(origin+'/admin/')).status, 404);
+  await review.click();
+  await page.getByText('Enter your pickup address.', {exact:true}).waitFor();
+  await pickup.fill('Test pickup in Springbrook');
+  await destination.fill('Test destination in Penhold');
+  await pickupPostal.fill('Invalid');
+  await review.click();
+  await page.getByText(/Enter a valid Alberta postal code/).waitFor();
+  await pickupPostal.fill('T4S 1V6');
+  await destinationPostal.fill('T0M 1R0');
+  await review.click();
+  await button('Send ride request').click();
+  await page.getByRole('link',{name:'Sign in to continue'}).click();
+  await page.getByRole('main').getByRole('link',{name:'Sign Up',exact:true}).click();
+  assert.equal(new URL(page.url()).searchParams.get('next'),'/?resume=ride#ride-planner');
   await credentials(email);
   await button('Sign Up').click();
   await heading('Verify your email').waitFor();
@@ -115,17 +159,36 @@ test('signup, email verification, profile and private ride history', {timeout: 9
   await page.reload();
   await page.waitForFunction(() => document.querySelector('input[name="name"]')?.value === 'Test Rider One');
 
-  await page.getByRole('main').getByRole('link', {name:'Request a Ride', exact:true}).click();
-  await page.getByLabel('Pickup location').fill('Test pickup in Springbrook');
-  await page.getByLabel('Destination', {exact:true}).fill('Test destination in Penhold');
-  await page.getByLabel('Pickup postal code').fill('T4S 1V6');
-  await page.getByLabel('Destination postal code').fill('T0M 1R0');
-  await button('Continue booking').click();
-  await page.getByText(/Request submitted\. Your booking reference is/).waitFor();
+  await page.getByRole('link',{name:'Return to request review'}).click();
+  await page.getByText(/Test pickup in Springbrook/).waitFor();
+  await page.evaluate(()=>sessionStorage.setItem('fail-ride-once','true'));
+  await button('Send ride request').click();
+  await page.getByText(/Your request couldn’t be sent/).waitFor();
+  await page.getByText(/Test pickup in Springbrook/).waitFor();
+  await button('Send ride request').click();
+  await heading('Request received').waitFor();
+  await page.getByText(/Your reference is/).waitFor();
+  await page.setViewportSize({width:375,height:812});
+  await page.goto(origin + '/?ride=scheduled');
+  await verifyPostalLayout(true);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
+  await pickup.fill('Scheduled test pickup');
+  await destination.fill('Scheduled test destination');
+  await review.click();
+  await page.getByText('Choose a pickup date.',{exact:true}).waitFor();
+  const future = new Date();
+  future.setUTCDate(future.getUTCDate()+3);
+  await page.getByLabel('Pickup date').fill(future.toISOString().slice(0,10));
+  await page.getByLabel('Pickup time').fill('14:30');
+  await review.click();
+  await page.getByText(/Alberta time/).waitFor();
+  await button('Send ride request').click();
+  await heading('Request received').waitFor();
   await page.goto(origin + '/account/');
   await button('Ride history').click();
   await page.getByText('Test pickup in Springbrook to Test destination in Penhold').waitFor();
-  await page.getByRole('link', {name:'View payment'}).waitFor();
+  await page.getByText('Scheduled test pickup to Scheduled test destination').waitFor();
+  await page.getByRole('link', {name:'View payment'}).first().waitFor();
   await button('Orders').click();
   await page.getByText('No orders yet.').waitFor();
   await button('Sign Out').click();

@@ -34,11 +34,16 @@ function link(label,href) {
   node.href = href;
   return node;
 }
-function paymentReturn(next) {
+function accountReturn(next) {
   if (!next) return null;
   try {
     const target = new URL(next,location.origin);
-    if (target.origin === location.origin && target.pathname === '/pay/') return target.pathname+target.search;
+    if (target.origin !== location.origin) return null;
+    if (target.pathname === '/pay/') return {href:target.pathname+target.search,label:'Continue to payment'};
+    if (['/','/book/','/airport/','/medical/','/delivery/','/grocery/'].includes(target.pathname)
+        && target.searchParams.get('resume') === 'ride') {
+      return {href:target.pathname+'?resume=ride#ride-planner',label:'Return to request review'};
+    }
   } catch {}
   return null;
 }
@@ -57,7 +62,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
   const options = new URLSearchParams(location.search);
   const signup = options.get('mode') === 'signup';
   const title = signup?'Sign Up':'Sign In';
-  const next = paymentReturn(options.get('next'));
+  const next = accountReturn(options.get('next'));
   const section = element('section',null,'section pale');
   const shell = element('div',null,'wrap customer-area');
   const heading = element('h1',title);
@@ -155,7 +160,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     });
     const alternate = new URL('/account/',location.origin);
     if (!signup) alternate.searchParams.set('mode','signup');
-    if (next) alternate.searchParams.set('next',next);
+    if (next) alternate.searchParams.set('next',next.href);
     const change = element('p',signup?'Already have an account? ':'New to ED’S? ','account-switch');
     const toggle = element('a',signup?'Sign In':'Sign Up');
     toggle.href = alternate.pathname+alternate.search;
@@ -185,7 +190,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     const status = liveStatus();
     const toolbar = element('div',null,'customer-actions');
     toolbar.append(link('Request a Ride','/book/'));
-    if (next) toolbar.append(link('Continue to payment',next));
+    if (next) toolbar.append(link(next.label,next.href));
     toolbar.append(signOut());
     const content = element('div',null,'customer-content');
     const navigation = element('div',null,'customer-actions customer-tabs');

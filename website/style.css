@@ -15,3 +15,38 @@
 .postal-fields{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}.postal-fields .hint{grid-column:1/-1;margin-top:0}.postal-fields input{min-width:0}
 
 .customer-area{max-width:880px}.customer-area h1{font-size:clamp(2rem,6vw,3.6rem);margin-bottom:22px}.customer-area h2{font-size:1.5rem;margin-bottom:12px}.customer-entry{max-width:480px}.customer-entry>p{margin-bottom:12px}.customer-actions{display:flex;flex-wrap:wrap;gap:8px}.customer-area .outline-account{background:white;color:var(--blue);border:1px solid #cbd8eb}.customer-tabs{margin:20px 0}.customer-tabs button[aria-pressed=true]{background:var(--blue);color:white}.customer-area .customer-actions button{width:auto;margin:0}.customer-area .status:empty{display:none}.customer-records{display:grid;gap:12px;padding:0;list-style:none}.customer-records li{padding:14px;border:1px solid #dce5f0;border-radius:10px}.customer-records h3{margin:0 0 6px}.customer-records p{margin:4px 0 8px;overflow-wrap:anywhere}.customer-records .btn{padding:6px 12px;min-height:34px}.customer-area button:disabled{opacity:.6}.customer-entry form button+button{margin-top:8px}
+
+/* Ride request planner */
+.hero-inner{grid-template-columns:minmax(0,1fr) minmax(390px,460px)}
+.ride-planner{min-width:0;scroll-margin-top:20px}
+.ride-planner h2{font-size:clamp(1.7rem,4vw,2.15rem);line-height:1.15}
+.ride-planner .planner-hint{font-size:.9rem;color:var(--muted);margin:6px 0 8px}
+.ride-planner fieldset{min-width:0;padding:0;margin:14px 0 0;border:0}
+.ride-planner legend{font-size:.875rem;font-weight:750;padding:0}
+.ride-planner .planner-mode{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ride-planner .planner-mode label{position:relative;margin:3px 0 0;cursor:pointer}
+.ride-planner .planner-mode input{position:absolute;width:1px;height:1px;min-height:0;opacity:0;margin:0}
+.ride-planner .planner-mode span{display:flex;justify-content:center;align-items:center;text-align:center;min-height:44px;padding:6px;border:1px solid #c1cee2;border-radius:8px}
+.ride-planner .planner-mode input:checked+span{background:var(--blue);border-color:var(--blue);color:white}
+.ride-planner .planner-mode input:focus-visible+span{outline:3px solid var(--gold);outline-offset:2px}
+.ride-planner .planner-field{min-width:0}
+.ride-planner .planner-field label{margin:9px 0 2px}
+.ride-planner .planner-field input{min-height:44px;margin-top:0;font-size:1rem;appearance:none}
+.ride-planner .planner-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
+.ride-planner .planner-error{display:block;font-size:.875rem;color:#9b2020;margin-top:2px}
+.ride-planner input[aria-invalid=true]{border-color:#b62b2b}
+.ride-planner .btn{min-height:44px}
+.ride-review{display:grid;gap:10px}
+.ride-review h3{margin-bottom:0}
+.ride-review dl{margin:0;padding:10px 12px;background:var(--pale);border-radius:10px}
+.ride-review dt{font-size:.875rem;font-weight:750}
+.ride-review dd{margin:0 0 8px;overflow-wrap:anywhere}
+.ride-review dd:last-child{margin-bottom:0}
+.ride-review a:not(.btn),.planner-service a,.ride-planner .status a,.contact-email a{color:var(--blue);text-decoration:underline;text-underline-offset:3px;font-weight:750}
+.planner-service{display:grid;grid-template-columns:1fr 1fr 1fr;gap:clamp(18px,3vw,38px);padding:24px 0}
+.planner-service h2{font-size:1.15rem;margin-bottom:4px}
+.planner-service p{color:var(--muted)}
+@media(max-width:780px){.hero-inner{grid-template-columns:1fr;gap:14px;padding:22px 0}.hero h1{font-size:clamp(40px,10vw,62px)}.hero-copy p{margin-bottom:0}.mobile-car{order:1;max-height:210px;object-fit:cover}.planner-service{grid-template-columns:1fr;gap:14px}.ride-planner{padding:17px}}
+@media(max-width:520px){.ride-planner .postal-fields{grid-template-columns:1fr}}
+.hero-coverage{display:inline-flex;align-items:center;min-height:44px;color:#fff;text-decoration:underline;text-underline-offset:4px;font-weight:700}
+#service-area{scroll-margin-top:16px}

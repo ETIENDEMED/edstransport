@@ -1,4 +1,4 @@
-import {firebaseConfig} from './config.js';
+import {customerOnly,firebaseConfig} from './config.js';
 import {canOpenCustomerData,useSessionAuth} from './customer-access.js';
 const role=location.pathname.startsWith('/merchant-admin')?'admin':location.pathname.startsWith('/merchant')?'merchant':'customer';
 const root=document.getElementById('market');
@@ -64,7 +64,8 @@ const tab=(name,label)=>`<button type="button" data-view="${name}" ${state.scree
 function head(){
   const count=state.cart.reduce((sum,line)=>sum+line.quantity,0);
   const authButton=demo?'':state.user?btn('Sign out','data-action="logout"','outline'):btn('Sign in','data-view="auth"','outline');
-  const links=role==='customer'?'<a href="/merchant/">For merchants</a>':role==='merchant'?'<a href="/marketplace/">Marketplace</a><a href="/merchant-admin/">Admin review</a>':'<a href="/merchant/">Merchant Portal</a>';
+  const merchantLink=customerOnly?'<a href="/contact/">Contact ED’S about selling</a>':'<a href="/merchant/">For merchants</a>';
+  const links=role==='customer'?merchantLink:role==='merchant'?'<a href="/marketplace/">Marketplace</a><a href="/merchant-admin/">Admin review</a>':'<a href="/merchant/">Merchant Portal</a>';
   return `<header class="market-top"><a href="/" aria-label="ED’s home"><img src="/eds-logo.webp" alt="ED’S Transport &amp; Delivery"></a><nav aria-label="Marketplace">${links}
    ${role==='customer'?`${btn('Orders','data-view="history"','outline')}${btn('Cart'+(count?' · '+count:''),'data-view="cart"')}`:''}${authButton}</nav></header>`;
 }

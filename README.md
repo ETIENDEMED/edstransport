@@ -173,11 +173,14 @@ The included `netlify.toml` publishes `dist/`, which contains the static website
 
 - In a trusted working environment, run `netlify login` and authorize the intended ED’S account in the provider’s browser. For automation use a protected `NETLIFY_AUTH_TOKEN` and an explicit `NETLIFY_SITE_ID` in the environment. Keep both outside source.
 - For continuous deployment, open the existing Netlify staging project, go to Project configuration → Build & deploy → Continuous deployment, and link the GitHub repository `ETIENDEMED/edstransport`. Scope the Netlify GitHub App to this repository. Set the appropriate Firebase settings for staging before publishing an authenticated build.
+- Set `EDS_CUSTOMER_ONLY=true` on the customer staging project to exclude staff, driver and merchant portal routes from the deployment. The customer app still uses Firebase Authentication and Firestore ownership rules. Keep staff tooling on a separate, access-controlled deployment.
 - For a manual draft, link the intended site with `netlify link --id SITE_ID` and verify it with `netlify status`. Run the website build first and upload it with `netlify deploy --no-build --dir=dist`. Check ride booking, account sign-in, payment return links and admin access on that origin.
 
 ### Supabase project access
 
 Create or select your Supabase project before running migrations. This source still uses Firebase for its active application backend.
+
+Treat Supabase project access and customer-data cutover as separate steps. A successful `select 1` confirms database connectivity. Existing customer records require a separately tested identity and data migration before the website can use Supabase for bookings.
 
 - For command-line access from a trusted environment, run `supabase login`, confirm the expected project with `supabase projects list`, then link the intended project from this platform root using `supabase link --project-ref YOUR_PROJECT_REF`. Linking credentials are local. This step is separate from connector access.
 - Deploy versioned SQL migrations locally and in staging before touching the production database. Make RLS tests cover anonymous users, customers reading only their own activity, drivers reading only their assignments and earnings, and admins acting only under appropriately scoped privileges.
