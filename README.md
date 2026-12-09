@@ -216,6 +216,14 @@ Firestore checks both session eligibility and record ownership. Customer payment
 
 Ship the updated Flutter app and website verification flow before tightening rules for an existing live Firebase project. Once staging is deployed, check email delivery and Google sign-in against its authorized origin. Confirm that the payment return page opens the signed-in customer's own booking and that the hosted account page sends `Cache-Control: no-store`.
 
+### Dispatch alerts for new ride requests
+
+The `newRideBookingAlerts` function uses Twilio for SMS and Resend for email. Each alert includes the booking reference. Dispatchers open their authorized dashboard to see customer details.
+
+Set the `EDS_BOOKING_ALERTS` Firebase secret with these JSON fields: `twilioAccountSid`, `twilioKeySid`, `twilioKeySecret`, `smsFrom`, `smsTo`, `resendApiKey`, `emailFrom`, and `emailTo`. Use an SMS-capable Twilio sender, international phone format, a verified Resend sending domain, and the approved business contacts. Set the secret through Firebase Secret Manager or the Firebase CLI, then deploy `functions:newRideBookingAlerts` in the same Firebase project as bookings.
+
+Run `npm --prefix firebase/tests run test:alerts` after installing the Functions dependencies. In staging, submit a test ride and check both approved destinations. Provider acceptance is recorded in server-only `bookingAlerts` documents. Review rejected or unverified deliveries before resending.
+
 Run the rules tests with `npm ci --prefix firebase/tests`, then from `firebase/` run `firebase emulators:exec --project demo-eds --only firestore "npm --prefix tests test"`.
 
 For the browser check, run `npm exec --prefix firebase/tests -- playwright install chromium` once, then from `firebase/` run `firebase emulators:exec --project demo-eds --only auth,firestore "npm --prefix tests run test:web"`. The test uses a demo Firebase project and local emulators for signup, email verification, profile editing and persistence, booking, history, sign-out, and a second customer's account. Set `CHROMIUM_EXECUTABLE_PATH` to use an installed Chromium browser. For a managed test network whose CA is available to Node but absent from Chromium, set `PLAYWRIGHT_ASSETS_USE_NODE_TRUST=true` to load the public SDK and fonts using Node's TLS configuration.

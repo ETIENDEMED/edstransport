@@ -1,7 +1,8 @@
 const {initializeApp} = require('firebase-admin/app');
 const {getFirestore, FieldValue} = require('firebase-admin/firestore');
 const {getMessaging} = require('firebase-admin/messaging');
-const {onDocumentUpdated} = require('firebase-functions/v2/firestore');
+const {defineSecret} = require('firebase-functions/params');
+const {onDocumentCreated, onDocumentUpdated} = require('firebase-functions/v2/firestore');
 const {onCall, HttpsError} = require('firebase-functions/v2/https');
 initializeApp();
 const db = getFirestore();
@@ -10,6 +11,16 @@ const {driverManagement,finishTrip,publicDriver} = require('./driver-management'
 Object.assign(exports, driverManagement(db, region));
 Object.assign(exports, require("./marketplace").marketplace(db, region));
 Object.assign(exports, require("./payments").payments(db, region));
+
+const {sendBookingAlerts} = require('./booking-alerts');
+const bookingAlertSettings = defineSecret('EDS_BOOKING_ALERTS');
+exports.newRideBookingAlerts = onDocumentCreated({
+  region, document:'trips/{tripId}', retry:true, secrets:[bookingAlertSettings]
+}, async event => {
+  const trip = event.data?.data();
+  if (trip?.category !== 'ride' || trip.status !== 'requested') return;
+  await sendBookingAlerts(db, event.params.tripId, bookingAlertSettings.value());
+});
 
 const next = {
   requested: ['assigned','cancelled'],
