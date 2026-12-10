@@ -50,3 +50,6 @@
 @media(max-width:520px){.ride-planner .postal-fields{grid-template-columns:1fr}}
 .hero-coverage{display:inline-flex;align-items:center;min-height:44px;color:#fff;text-decoration:underline;text-underline-offset:4px;font-weight:700}
 #service-area{scroll-margin-top:16px}
+
+.ride-planner .planner-field textarea{display:block;width:100%;min-height:90px;border:1px solid #d9e2ef;border-radius:7px;background:#f7f9fd;color:var(--text);padding:8px 11px;font-size:1rem;resize:vertical}
+.ride-planner .planner-field textarea[aria-invalid=true]{border-color:#b62b2b}

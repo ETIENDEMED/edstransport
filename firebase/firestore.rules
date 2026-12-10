@@ -115,6 +115,10 @@ service cloud.firestore {
     match /paymentSettings/{id} {
       allow get: if paymentAdmin();
     }
+    match /movingRequests/{id} {
+      allow get: if customer(resource.data.customerId) || dispatcher();
+      allow list: if request.query.limit <= 50 && (customer(resource.data.customerId) || dispatcher());
+    }
     match /inquiries/{id} {
       allow get: if customer(resource.data.customerId);
       allow create: if customerAccess() && request.resource.data.keys().hasOnly(['customerId','name','email','message','createdAt'])

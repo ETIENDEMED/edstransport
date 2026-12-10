@@ -19,10 +19,23 @@ before(async()=>{
     await Promise.all([
       setDoc(doc(db,'customers/customer-a'),profile),
       setDoc(doc(db,'trips/one'),{...trip,createdAt:Timestamp.now()}),
+      setDoc(doc(db,'movingRequests/first'),{customerId:'customer-a',createdAt:Timestamp.now()}),
       setDoc(doc(db,'marketOrders/first'),{customerId:'customer-a',storeId:'merchant-a',createdAt:Timestamp.now()}),
       setDoc(doc(db,'payments/trip_one'),{customerId:'customer-a',totalCents:1900})
     ]);
   });
+});
+
+test('moving requests are private to their owner and dispatch',async()=>{
+  const owner=user('customer-a');
+  const other=user('customer-b');
+  const dispatcher=user('staff',{dispatcher:true});
+  await assertSucceeds(getDoc(doc(owner,'movingRequests/first')));
+  await assertSucceeds(getDocs(query(collection(owner,'movingRequests'),where('customerId','==','customer-a'),orderBy('createdAt','desc'),limit(15))));
+  await assertSucceeds(getDocs(query(collection(dispatcher,'movingRequests'),orderBy('createdAt','desc'),limit(25))));
+  await assertFails(getDoc(doc(other,'movingRequests/first')));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),'movingRequests/first')));
+  await assertFails(setDoc(doc(owner,'movingRequests/first'),{customerId:'customer-a',status:'confirmed'}));
 });
 after(async()=>{await env?.cleanup();});
 test('verified customers can view and edit only their own profile',async()=>{

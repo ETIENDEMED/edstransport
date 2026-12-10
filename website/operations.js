@@ -20,7 +20,7 @@ const ledgerTypes={completed_ride:'Completed rides',completed_delivery:'Complete
 const periodLabels={daily:'Today',weekly:'This week',monthly:'This month'};
 const nav=staff?{applications:'Applications',directory:'Drivers',dispatch:'Dispatch',payments:'Payments'}:{overview:'Overview',scheduled:'Scheduled',deliveries:'Deliveries',history:'Completed trips',earnings:'Earnings'};
 const quick={overview:'Your shift',scheduled:'Scheduled rides',deliveries:'Delivery jobs',history:'Completed trips',earnings:'Earnings',applications:'Driver applications',directory:'Driver directory',dispatch:'Dispatch queue',payments:'Driver payments'};
-const state={page:Object.keys(nav)[0],demo:!firebaseConfig,user:null,driver:null,application:null,offers:[],active:[],history:[],applications:[],requested:[],drivers:[],earnings:null,ledger:[],lastHistory:null,notice:'',bad:false};
+const state={page:Object.keys(nav)[0],demo:!firebaseConfig,user:null,driver:null,application:null,offers:[],active:[],history:[],applications:[],requested:[],moves:[],drivers:[],earnings:null,ledger:[],lastHistory:null,notice:'',bad:false};
 let api,unsubscribe=[],heartbeat,gps,gpsTrip,lastGps=0,refreshEarnings,signingOut=false,locked=false;
 const btn=(label,attrs='',style='blue')=>`<button class="btn ${style}" ${attrs}>${label}</button>`;
 const signOut=()=>btn('Sign out','type="button" data-action="signout"','outline');
@@ -136,7 +136,8 @@ function adminPage(){
       ${trip.scheduledAt?`<p>${e(date(trip.scheduledAt))} Alberta time</p>`:''}
       <div class="actions">${btn('Cancel booking',`type="button" data-action="cancel" data-id="${e(trip.id)}"`,'outline')}</div>
     </article>`,'No active assignments.');
-    return `<h1>Dispatch queue</h1><div class="ops-panels">${section('Requested jobs',cards)}${section('Active assignments',assigned)}</div>`;
+    const moves=list(state.moves,move=>`<article class="ops-job"><h3>${e(move.movingDay)}</h3><p>${e(move.pickup)} to ${e(move.destination)}</p><p>${e(move.pickupDetails)}</p><p>Customer contact ${e(move.contact)}</p><p>Reference ${e(move.id)}</p></article>`,'No moving requests.');
+    return `<h1>Dispatch queue</h1><div class="ops-panels">${section('Requested jobs',cards)}${section('Active assignments',assigned)}${section('Moving requests',moves)}</div>`;
   }
   return `<h1>Driver payments</h1><div class="ops-panels">${section('Record earnings',`<form class="ops-form ops-stack" data-form="payment">
     <label>Driver account ID<input name="uid" required list="driver-ids" maxlength="128" value="${e(state.ledgerDriver)}"><datalist id="driver-ids">${state.drivers.map(d=>`<option value="${e(d.id)}">${e(d.name)}</option>`).join('')}</datalist></label>
@@ -266,6 +267,8 @@ function watchStaff(){
   }
   watch(db.query(db.collection(store,'trips'),db.where('status','==','requested'),db.orderBy('createdAt'),db.limit(25)),
     snapshot=>{state.requested=snapshotRows(snapshot);return state.page==='dispatch';});
+  watch(db.query(db.collection(store,'movingRequests'),db.orderBy('createdAt','desc'),db.limit(25)),
+    snapshot=>{state.moves=snapshotRows(snapshot);return state.page==='dispatch';});
   watch(db.query(db.collection(store,'trips'),db.where('status','in',['assigned','en_route','in_progress']),
     db.orderBy('updatedAt','desc'),db.limit(25)),snapshot=>{state.active=snapshotRows(snapshot);return state.page==='dispatch';});
   watch(db.query(db.collection(store,'drivers'),db.limit(50)),
@@ -276,7 +279,7 @@ async function session(user){
   stopSession();
   uploadAttempt=null;paymentAttempt=null;
   Object.assign(state,{user,loading:!!user,failedLoad:false,isAdmin:false,canDispatch:false,driver:null,application:null,
-    history:[],lastHistory:null,offers:[],active:[],requested:[],applications:[],drivers:[],ledger:[],earnings:null,ledgerDriver:'',review:null});
+    history:[],lastHistory:null,offers:[],active:[],requested:[],moves:[],applications:[],drivers:[],ledger:[],earnings:null,ledgerDriver:'',review:null});
   render();
   if(!user) return;
   const {db,store,auth}=api;

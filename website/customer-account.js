@@ -1,4 +1,5 @@
 import {firebaseConfig} from './config.js';
+import {formatMovingDay} from './ride-planner.js';
 import {canOpenCustomerData, useSessionAuth} from './customer-access.js';
 
 const providers = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -40,7 +41,7 @@ function accountReturn(next) {
     const target = new URL(next,location.origin);
     if (target.origin !== location.origin) return null;
     if (target.pathname === '/pay/') return {href:target.pathname+target.search,label:'Continue to payment'};
-    if (['/','/book/','/airport/','/medical/','/delivery/','/grocery/'].includes(target.pathname)
+    if (['/','/book/','/airport/','/medical/','/delivery/','/grocery/','/moving/'].includes(target.pathname)
         && target.searchParams.get('resume') === 'ride') {
       return {href:target.pathname+'?resume=ride#ride-planner',label:'Return to request review'};
     }
@@ -194,7 +195,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     toolbar.append(signOut());
     const content = element('div',null,'customer-content');
     const navigation = element('div',null,'customer-actions customer-tabs');
-    const views = [['My profile',showProfile],['Ride history',()=>showHistory('trips')],['Orders',()=>showHistory('marketOrders')]];
+    const views = [['My profile',showProfile],['Ride history',()=>showHistory('trips','Ride history','No rides or deliveries yet.')],['Orders',()=>showHistory('marketOrders','Orders','No orders yet.')],['Moving requests',()=>showHistory('movingRequests','Moving requests','No moving requests yet.')]];
     let view = 0;
     let opened = 0;
     for (const [index,[name]] of views.entries()) {
@@ -239,9 +240,10 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
       });
       content.replaceChildren(form);
     }
-    async function showHistory(kind) {
+    async function showHistory(kind,title,emptyMessage) {
       const visit = opened;
       const isTrip = kind==='trips';
+      const isMove = kind==='movingRequests';
       const list = element('ul',null,'customer-records');
       const more = action('Load more',()=>loadMore().catch(()=>{if(isCurrent() && opened===visit) status.textContent='Couldn’t load more. Try again.';}));
       more.hidden = true;
@@ -254,15 +256,16 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
             ...(cursor?[store.startAfter(cursor)]:[]),store.limit(PAGE_SIZE));
           const result = await store.getDocsFromServer(query);
           if (!isCurrent() || visit!==opened) return;
-          if (result.empty && !cursor) list.append(element('li',isTrip?'No rides or deliveries yet.':'No orders yet.'));
+          if (result.empty && !cursor) list.append(element('li',emptyMessage));
           for (const record of result.docs) {
             const data = record.data();
             const item = element('li');
             const time = data.createdAt?.toDate?.();
-            item.append(element('h3',isTrip?data.service||'Ride or delivery':data.storeName||'Marketplace order'),
-              element('p',[states[data.status]||'Status unavailable',time && Number.isFinite(time.valueOf())?shortDate.format(time):''].filter(Boolean).join(' · ')));
-            if (isTrip) item.append(element('p',[data.pickup,data.destination].filter(x=>typeof x==='string').join(' to ')));
-            if (!['cancelled','rejected'].includes(data.status)) {
+            item.append(element('h3',isMove?'Moving service':isTrip?data.service||'Ride or delivery':data.storeName||'Marketplace order'),
+              element('p',[states[data.status]||'Status unavailable',isMove?formatMovingDay(data.movingDay):time && Number.isFinite(time.valueOf())?shortDate.format(time):''].filter(Boolean).join(' · ')));
+            if (isTrip || isMove) item.append(element('p',[data.pickup,data.destination].filter(x=>typeof x==='string').join(' to ')));
+            if (isMove) item.append(element('p','Reference '+record.id));
+            if (!isMove && !['cancelled','rejected'].includes(data.status)) {
               const orderId = isTrip?data.marketOrderId:record.id;
               item.append(link('View payment','/pay/?'+new URLSearchParams({kind:orderId?'order':'trip',ref:orderId||record.id})));
             }
@@ -272,7 +275,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
           more.hidden = result.size<PAGE_SIZE;
         } finally { more.disabled = false; }
       }
-      content.replaceChildren(element('h2',isTrip?'Ride history':'Orders'),list,more);
+      content.replaceChildren(element('h2',title),list,more);
       await loadMore();
     }
   }

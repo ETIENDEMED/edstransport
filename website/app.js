@@ -20,7 +20,8 @@ const services = [
   ['airport','plane','Airport Transportation','Plan your ride to or from the terminal.'],
   ['grocery','bag','Grocery Delivery','Get your grocery order brought to your door.'],
   ['medical','heart','Medical Appointments','Schedule transportation to your appointment.'],
-  ['delivery','box','Delivery Services','Groceries, parcels, prescriptions and documents.']
+  ['delivery','box','Delivery Services','Groceries, parcels, prescriptions and documents.'],
+  ['moving','box','Moving Services','Choose a day to move your furniture, boxes and belongings.']
 ];
 const route = location.pathname.split('/').filter(Boolean)[0] || 'home';
 const active = [...document.querySelectorAll('nav a')].find(link=>link.pathname===(route==='home'?'/':'/'+route+'/'));
@@ -34,6 +35,7 @@ const pages = {
   airport:['Airport Transportation','Start your trip on the right foot.','Schedule a ride to or from the airport with your terminal as a pickup or destination.','For airport pickups, add the terminal or designated pickup area to the address so your driver can find you.'],
   grocery:['Grocery Delivery','Groceries to your door.','Place your order with the store, then request delivery to your home.','Have the store address and your order pickup details ready when you book.'],
   medical:['Medical Appointments','Plan your ride to your appointment.','Request scheduled transportation to a clinic, hospital or other appointment.','For a return trip, submit a separate request when you know your pickup time. For a medical emergency, call 911.'],
+  moving:['Moving Services','Request a moving day','Choose a day and tell us what you need moved in Central Alberta.','Enter both addresses and describe the items, stairs, or elevator access. ED’S will confirm availability and price before booking.'],
   contact:['Contact','Get in touch with ED’s.','Ask about service coverage, bookings, or deliveries in Alberta.','To help with an existing booking, include your booking reference.']
 };
 const communityPhotos = `<div class="community-photos" aria-label="Photos of Springbrook and Penhold">
@@ -96,6 +98,18 @@ async function sendRide(values) {
   if (account.currentUser?.uid!==user.uid) return {signIn:true};
   const fingerprint=JSON.stringify([user.uid,values]);
   let attempt=submissionAttempts.get(booking);
+  if (values.category==='moving') {
+    if (attempt?.fingerprint!==fingerprint) {
+      attempt={fingerprint,id:crypto.randomUUID()};
+      submissionAttempts.set(booking,attempt);
+    }
+    const {getFunctions,httpsCallable}=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js');
+    if (account.currentUser?.uid!==user.uid) return {signIn:true};
+    const submitMove=httpsCallable(getFunctions(account.app,'northamerica-northeast1'),'requestMove');
+    const result=await submitMove({...values,id:attempt.id});
+    submissionAttempts.delete(booking);
+    return result.data;
+  }
   if (attempt?.fingerprint!==fingerprint) {
     attempt={fingerprint,ref:db.doc(db.collection(store,'trips'))};
     submissionAttempts.set(booking,attempt);

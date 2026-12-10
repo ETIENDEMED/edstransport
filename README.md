@@ -25,6 +25,12 @@ The Netlify build runs `node scripts/build-website.mjs` and publishes `dist/`. A
 
 In Firebase Authentication, enable Email/Password and Google sign-in, turn on email enumeration protection when available, and authorize the exact Netlify staging and customer hosts that should support sign-in. Use a separate Firebase project for staging. Check that the business Firebase project and the web configuration identify the same project before deploying rules or functions. Bookings and profiles use the same Firebase customer ID as the mobile app.
 
+## Moving requests
+
+Customers choose a moving day in Alberta, enter both addresses, describe the items and access, and provide a contact. The public website can prepare an email request while Firebase is unavailable. ED’S confirms the date and price with the customer.
+
+With Firebase configured, deploy the Firestore rules and indexes with `functions:requestMove`. Customers can view their requests in My Account and authorized staff can see them under Dispatch. Deploy `functions:newMovingRequestAlerts` with the existing `EDS_BOOKING_ALERTS` secret to receive moving notifications by SMS and email.
+
 ## Flutter
 
 Use Flutter 3.47 or later with Dart 3.13 or later for the included lockfile.

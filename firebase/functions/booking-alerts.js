@@ -41,11 +41,12 @@ async function deliver(ref, tripId, channel, send) {
   if (!response.ok) logger.error('Booking alert provider rejected a message.', {tripId,channel,httpStatus:response.status});
 }
 
-async function sendBookingAlerts(db, tripId, raw, request=fetch) {
+async function sendBookingAlerts(db, tripId, raw, request=fetch, service='ride') {
   const settings = alertSettings(raw);
-  const title = 'New ED’S ride request';
+  const title = `New ED’S ${service} request`;
   const message = `${title}. Reference ${tripId}. Open the ED’S dispatch dashboard to review it.`;
-  const channels = db.collection('bookingAlerts').doc(tripId).collection('channels');
+  const alertId = service==='ride'?tripId:`${service}-${tripId}`;
+  const channels = db.collection('bookingAlerts').doc(alertId).collection('channels');
   const results = await Promise.allSettled([
     deliver(channels.doc('sms'),tripId,'sms',()=>request(
       `https://api.twilio.com/2010-04-01/Accounts/${settings.twilioAccountSid}/Messages.json`, {
@@ -62,7 +63,7 @@ async function sendBookingAlerts(db, tripId, raw, request=fetch) {
       headers:{
         authorization:'Bearer '+settings.resendApiKey,
         'content-type':'application/json',
-        'idempotency-key':'eds-ride-'+tripId
+        'idempotency-key':`eds-${service}-${tripId}`
       },
       body:JSON.stringify({from:settings.emailFrom,to:[settings.emailTo],subject:title,text:message}),
       signal:AbortSignal.timeout(10000)

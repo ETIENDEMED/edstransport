@@ -1,5 +1,6 @@
 const phone = '<a href="tel:+15879885081">(587) 988-5081</a>';
-export const businessEmail = '<a href="mailto:edwinanu@yahoo.ca">edwinanu@yahoo.ca</a>';
+const emailAddress = 'edwinanu@yahoo.ca';
+export const businessEmail = `<a href="mailto:${emailAddress}">${emailAddress}</a>`;
 const deliveryServices = ['Grocery delivery','Parcel delivery','Prescription pickup','Document delivery'];
 const postalPattern = /^T\d[ABCEGHJ-NPRSTV-Z]\d[ABCEGHJ-NPRSTV-Z]\d$/;
 const pickupTime = new Intl.DateTimeFormat('en-CA', {
@@ -14,11 +15,13 @@ function field(name, label, attributes) {
 }
 
 export function ridePlanner(route, configured=true) {
+  const moving = route==='moving';
   const delivery = ['delivery','grocery'].includes(route);
-  const fixed = ['airport','medical'].includes(route);
+  const fixed = moving || ['airport','medical'].includes(route);
+  const request = moving?'moving':delivery?'delivery':'ride';
   return `<section class="ride-planner booking" id="ride-planner" aria-labelledby="booking-title">
-    <h2 id="booking-title">${delivery?'Plan your delivery':'Plan your ride'}</h2>
-    <p class="planner-hint">${configured?'Review your details before you sign in to send a request.':'Review your details, then call or text ED’S to make your request.'}</p>
+    <h2 id="booking-title">Plan your ${moving?'move':request}</h2>
+    <p class="planner-hint">${configured?'Review your details before you sign in to send a request.':moving?'Choose a day and review your details before emailing ED’S.':'Review your details, then call or text ED’S to make your request.'}</p>
     <form id="booking" novalidate>
       ${delivery?`<label for="ride-service">Delivery service</label><select id="ride-service" name="service">${deliveryServices.map(service=>`<option>${service}</option>`).join('')}</select>`:fixed?'':`
       <fieldset class="planner-mode"><legend>When do you need a ride?</legend>
@@ -33,12 +36,13 @@ export function ridePlanner(route, configured=true) {
         ${field('destinationPostal','Destination postal code','maxlength="7" placeholder="T0M 1R0" autocapitalize="characters" autocomplete="off"')}
         <p class="planner-hint">Add postal codes if you know them. They help ED’S check your route and fare.</p>
       </div>`}
-      ${delivery?'':`<fieldset class="planner-schedule" ${fixed?'':'hidden'}><legend>Pickup date and time in Alberta</legend><div class="planner-pair">
+      ${moving?field('date','Moving day (Alberta time)','type="date" required'):delivery?'':`<fieldset class="planner-schedule" ${fixed?'':'hidden'}><legend>Pickup date and time in Alberta</legend><div class="planner-pair">
         ${field('date','Pickup date','type="date" required')}
         ${field('time','Pickup time','type="time" required')}
       </div></fieldset>`}
-      ${route==='home'?'':field('pickupDetails','Pickup instructions (optional)','maxlength="300" autocomplete="off"')}
-      <button class="btn" type="submit">${delivery?'Review delivery request':'Review ride request'}</button>
+      ${moving?'<div class="planner-field"><label for="ride-pickupDetails">What are you moving?</label><textarea id="ride-pickupDetails" name="pickupDetails" maxlength="300" rows="3" required aria-describedby="error-pickupDetails" placeholder="Furniture, estimated number of boxes, stairs or elevator access"></textarea><span id="error-pickupDetails" class="planner-error"></span></div>':route==='home'?'':field('pickupDetails','Pickup instructions (optional)','maxlength="300" autocomplete="off"')}
+      ${moving?field('contact','Phone or email for confirmation','required maxlength="120" autocomplete="off"'):''}
+      <button class="btn" type="submit">Review ${request} request</button>
     </form>
     <section id="ride-review" class="ride-review" aria-labelledby="ride-review-title" hidden></section>
     <p id="ride-status" class="status" role="status" aria-live="polite"></p>
@@ -53,6 +57,12 @@ export const serviceInfo = `<aside id="service-area" class="planner-service" ari
 
 function albertaValues(date) {
   return Object.fromEntries(pickupTime.formatToParts(date).map(part=>[part.type,part.value]));
+}
+
+export function formatMovingDay(value) {
+  const date = new Date(value+'T12:00:00Z');
+  return Number.isFinite(date.getTime()) ?
+    new Intl.DateTimeFormat('en-CA',{timeZone:'America/Edmonton',dateStyle:'full'}).format(date) : '';
 }
 
 function scheduledTime(date, time) {
@@ -84,20 +94,21 @@ export function mountRidePlanner(route, {configured, send}) {
   if (!form) return;
   const review = document.getElementById('ride-review');
   const status = document.getElementById('ride-status');
-  const category = ['delivery','grocery'].includes(route)?'delivery':'ride';
-  const fixedService = {airport:'Airport ride',medical:'Medical ride'}[route];
+  const moving = route==='moving';
+  const category = moving?'moving':['delivery','grocery'].includes(route)?'delivery':'ride';
+  const fixedService = {airport:'Airport ride',medical:'Medical ride',moving:'Moving service'}[route];
   const params = new URLSearchParams(location.search);
   const schedule = form.querySelector('.planner-schedule');
   const mode = form.elements.mode;
-  const fields = Array.from(form.querySelectorAll('input[aria-describedby]'));
+  const fields = Array.from(form.querySelectorAll('input[aria-describedby],textarea[aria-describedby]'));
   let busy = false;
 
   if (route==='grocery') form.elements.service.value = deliveryServices[0];
   if (mode && (params.get('ride')==='scheduled' || params.get('service')==='scheduled')) mode.value = 'scheduled';
 
   function updateSchedule() {
-    if (!schedule) return;
-    schedule.hidden = !fixedService && mode.value!=='scheduled';
+    if (!form.elements.date) return;
+    if (schedule) schedule.hidden = !fixedService && mode.value!=='scheduled';
     const now = albertaValues(new Date());
     form.elements.date.min = `${now.year}-${now.month}-${now.day}`;
   }
@@ -133,6 +144,17 @@ export function mountRidePlanner(route, {configured, send}) {
       else flag(key,'Enter a valid Alberta postal code, such as T4S 1V6.');
     }
     if (data.pickupDetails?.trim()) values.pickupDetails = data.pickupDetails.trim();
+    if (moving) {
+      updateSchedule();
+      if (!data.date) flag('date','Choose a moving day.');
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(data.date) || data.date < form.elements.date.min) flag('date','Choose today or a future day in Alberta.');
+      else values.movingDay = data.date;
+      if (!values.pickupDetails) flag('pickupDetails','Tell us what needs to be moved.');
+      const contact = data.contact.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact) && !/^(?:\+?1)?\d{10}$/.test(contact.replace(/[ ().-]/g,''))) {
+        flag('contact','Enter an email or a Canadian phone number.');
+      } else values.contact = contact;
+    }
     if (schedule && !schedule.hidden) {
       if (!data.date) flag('date','Choose a pickup date.');
       if (!data.time) flag('time','Choose a pickup time.');
@@ -160,22 +182,24 @@ export function mountRidePlanner(route, {configured, send}) {
 
   function reviewRequest(values) {
     const isRide = values.category==='ride';
+    const request = moving?'moving':category;
     const title = document.createElement('h3');
     title.id = 'ride-review-title';
     title.tabIndex = -1;
-    title.textContent = isRide?'Review your ride request':'Review your delivery request';
+    title.textContent = `Review your ${request} request`;
     const date = values.scheduledAt?new Date(values.scheduledAt):null;
-    const when = date?new Intl.DateTimeFormat('en-CA',{
+    const when = moving?formatMovingDay(values.movingDay):date?new Intl.DateTimeFormat('en-CA',{
       timeZone:'America/Edmonton',dateStyle:'full',timeStyle:'short'
     }).format(date)+' Alberta time':isRide?'As soon as a driver is available':'As soon as available';
     const back = action('Edit details',openForm,'btn outline-account');
-    const submit = action(isRide?'Send ride request':'Send delivery request',submitRequest);
+    const submit = action(`Send ${request} request`,submitRequest);
     const rows = document.createElement('dl');
     for (const [label, value] of [
       ['Pickup',values.pickup + (values.pickupPostal?' · '+values.pickupPostal:'')],
       ['Destination',values.destination + (values.destinationPostal?' · '+values.destinationPostal:'')],
-      ['When',when], ['Service',values.service==='Local ride'?'':values.service],
-      ['Pickup instructions',values.pickupDetails]
+      [moving?'Moving day':'When',when], ['Service',moving||values.service==='Local ride'?'':values.service],
+      [moving?'Items and access':'Pickup instructions',values.pickupDetails],
+      ['Contact',values.contact]
     ]) {
       if (!value) continue;
       const dt = document.createElement('dt');
@@ -219,14 +243,14 @@ export function mountRidePlanner(route, {configured, send}) {
           return;
         }
         title.textContent = 'Request received';
-        const next = paragraph('ED’S is reviewing your fare and driver availability. Your booking is confirmed once ED’S confirms a driver and pickup.');
+        const next = paragraph(moving?'ED’S will contact you to confirm the moving day and price.':'ED’S is reviewing your fare and driver availability. Your booking is confirmed once ED’S confirms a driver and pickup.');
         const pay = document.createElement('a');
         pay.href = '/pay/?'+new URLSearchParams({kind:'trip',ref:result.id});
         pay.textContent = 'Check fare and payment status';
         form.reset();
         updateSchedule();
-        review.replaceChildren(title,paragraph('Your reference is '+result.id+'.'),next,pay,
-          action('Plan another trip',openForm,'btn outline-account'));
+        review.replaceChildren(title,paragraph('Your reference is '+result.id+'.'),next,...(moving?[]:[pay]),
+          action(moving?'Plan another move':'Plan another trip',openForm,'btn outline-account'));
         status.textContent = '';
         title.focus();
       } catch {
@@ -239,9 +263,24 @@ export function mountRidePlanner(route, {configured, send}) {
     }
     form.hidden = true;
     review.hidden = false;
-    review.replaceChildren(title,rows,paragraph('ED’S will check your route and fare, including applicable fees and GST.'));
+    review.replaceChildren(title,rows,paragraph(moving?'ED’S will review availability and prepare a quote. Wait for confirmation before making arrangements.':'ED’S will check your route and fare, including applicable fees and GST.'));
     if (configured) {
       review.append(paragraph('Sign in before sending so you can find your request and reference in My Account.'),submit,signIn);
+    } else if (moving) {
+      const email = document.createElement('a');
+      email.className = 'btn blue';
+      email.textContent = 'Email moving request';
+      const body = [
+        `Moving day: ${when}`,
+        `Pickup: ${values.pickup} ${values.pickupPostal||''}`.trim(),
+        `Destination: ${values.destination} ${values.destinationPostal||''}`.trim(),
+        `Items and access: ${values.pickupDetails}`,
+        `Contact: ${values.contact}`
+      ].join('\r\n');
+      email.href = `mailto:${emailAddress}?subject=${encodeURIComponent('Moving request for '+values.movingDay)}&body=${encodeURIComponent(body)}`;
+      const call = document.createElement('p');
+      call.innerHTML = 'Send the draft from your email app or call '+phone+' to request your day.';
+      review.append(email,call);
     } else {
       const call = document.createElement('p');
       call.innerHTML = 'Online booking is unavailable here. Call or text ED’S at '+phone+
