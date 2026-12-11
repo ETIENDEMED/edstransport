@@ -118,6 +118,29 @@ service cloud.firestore {
     match /movingRequests/{id} {
       allow get: if customer(resource.data.customerId) || dispatcher();
       allow list: if request.query.limit <= 50 && (customer(resource.data.customerId) || dispatcher());
+      match /{part}/{entry} {
+        allow get: if part in ['stops','quotes','history','support','documents'] && (dispatcher() ||
+          customer(get(/databases/$(database)/documents/movingRequests/$(id)).data.customerId));
+        allow list: if request.query.limit <= 50 && part in ['stops','quotes','history','support','documents'] &&
+          (dispatcher() || customer(get(/databases/$(database)/documents/movingRequests/$(id)).data.customerId));
+        allow create, update: if part == 'documents' && dispatcher()
+          && exists(/databases/$(database)/documents/movingRequests/$(id))
+          && request.resource.data.keys().hasOnly(['name','createdAt'])
+          && text(request.resource.data.name,120) && request.resource.data.createdAt == request.time;
+      }
+    }
+    match /movingSettings/{id} {
+      allow get: if id == 'catalog';
+    }
+    match /customers/{uid}/movingDrafts/{id} {
+      allow get, delete: if customer(uid);
+      allow list: if customer(uid) && request.query.limit <= 25;
+      allow create, update: if customer(uid)
+        && id.matches('[a-f0-9-]{36}')
+        && request.resource.data.keys().hasOnly(['form','step','updatedAt'])
+        && request.resource.data.form is map && request.resource.data.form.size() <= 25
+        && request.resource.data.step is int && request.resource.data.step >= 0 && request.resource.data.step < 8
+        && request.resource.data.updatedAt == request.time;
     }
     match /inquiries/{id} {
       allow get: if customer(resource.data.customerId);

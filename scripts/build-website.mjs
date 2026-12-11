@@ -4,7 +4,7 @@ const source = new URL('../website/', import.meta.url);
 const output = new URL('../dist/', import.meta.url);
 const setting = 'PUBLIC_FIREBASE_WEB_CONFIG';
 const customerOnly = process.env.EDS_CUSTOMER_ONLY === 'true';
-const staffRoutes = new Set(['admin', 'driver', 'merchant', 'merchant-admin', 'payments-admin', 'project-files', 'operations.js']);
+const staffRoutes = new Set(['admin', 'driver', 'merchant', 'merchant-admin', 'payments-admin', 'project-files', 'operations.js', 'admin.js']);
 const required = ['apiKey', 'authDomain', 'projectId', 'appId'];
 const allowed = new Set([...required, 'storageBucket', 'messagingSenderId', 'measurementId', 'databaseURL']);
 const hostname = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;

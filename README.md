@@ -27,9 +27,11 @@ In Firebase Authentication, enable Email/Password and Google sign-in, turn on em
 
 ## Moving requests
 
-Customers choose a moving day in Alberta, enter both addresses, describe the items and access, and provide a contact. The public website can prepare an email request while Firebase is unavailable. ED’S confirms the date and price with the customer.
+ED’S Moving & Logistics is available at `/moving/` and through the Moving tab in Flutter. The eight-step form supports quotes and booking requests, up to five stops, preferred dates and time windows, access details, add-ons and drafts. The public website prepares an email request when Firebase configuration is absent. ED’S confirms dates and prices with customers.
 
-With Firebase configured, deploy the Firestore rules and indexes with `functions:requestMove`. Customers can view their requests in My Account and authorized staff can see them under Dispatch. Deploy `functions:newMovingRequestAlerts` with the existing `EDS_BOOKING_ALERTS` secret to receive moving notifications by SMS and email.
+With Firebase configured, customers manage requests through My Moves. Authorized dispatch staff review quotes, update the booking status, view customer support requests and share documents in Moving Operations. Driver administrators maintain the service catalog there. Moving operations share the existing Firebase customer identity and remain separate from ride dispatch and ride payments.
+
+See [the Tier 1 rollout and rollback procedure](firebase/migrations/moving-tier-1.md) for collections, rules, callables and deployment. Run `npm --prefix firebase/tests run test:moving:web` with Chromium for the customer website. Run `npm --prefix firebase/tests run test:moving:integration` under the Firestore emulator with the Functions dependencies installed. The Firebase console and registered Android and iOS devices are needed for live service and device verification.
 
 ## Flutter
 
