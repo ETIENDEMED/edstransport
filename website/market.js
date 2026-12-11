@@ -1,4 +1,5 @@
-import {firebaseConfig} from './config.js';
+import {customerOnly,firebaseConfig} from './config.js';
+import {canOpenCustomerData,useSessionAuth} from './customer-access.js';
 const role=location.pathname.startsWith('/merchant-admin')?'admin':location.pathname.startsWith('/merchant')?'merchant':'customer';
 const root=document.getElementById('market');
 const demo=!firebaseConfig;
@@ -63,7 +64,8 @@ const tab=(name,label)=>`<button type="button" data-view="${name}" ${state.scree
 function head(){
   const count=state.cart.reduce((sum,line)=>sum+line.quantity,0);
   const authButton=demo?'':state.user?btn('Sign out','data-action="logout"','outline'):btn('Sign in','data-view="auth"','outline');
-  const links=role==='customer'?'<a href="/merchant/">For merchants</a>':role==='merchant'?'<a href="/marketplace/">Marketplace</a><a href="/merchant-admin/">Admin review</a>':'<a href="/merchant/">Merchant Portal</a>';
+  const merchantLink=customerOnly?'<a href="/contact/">Contact ED’S about selling</a>':'<a href="/merchant/">For merchants</a>';
+  const links=role==='customer'?merchantLink:role==='merchant'?'<a href="/marketplace/">Marketplace</a><a href="/merchant-admin/">Admin review</a>':'<a href="/merchant/">Merchant Portal</a>';
   return `<header class="market-top"><a href="/" aria-label="ED’s home"><img src="/eds-logo.webp" alt="ED’S Transport &amp; Delivery"></a><nav aria-label="Marketplace">${links}
    ${role==='customer'?`${btn('Orders','data-view="history"','outline')}${btn('Cart'+(count?' · '+count:''),'data-view="cart"')}`:''}${authButton}</nav></header>`;
 }
@@ -316,9 +318,11 @@ async function openStore(key,more=false){
 async function favoritePage(more=false){
   if(demo){state.saved=samples.filter(store=>state.favorites.has(store.id));return;}
   const {db,store}=api;
-  const ref=db.collection(store,'marketCustomers',state.user.uid,'favorites');
+  const uid=state.user.uid;
+  const ref=db.collection(store,'marketCustomers',uid,'favorites');
   const snap=await db.getDocs(db.query(ref,db.orderBy('createdAt','desc'),...(more&&state.favoriteCursor?[db.startAfter(state.favoriteCursor)]:[]),db.limit(24)));
   const saved=(await Promise.all(snap.docs.map(doc=>read('marketStores',doc.id)))).filter(Boolean);
+  if(state.user?.uid!==uid||api.auth.currentUser?.uid!==uid) return;
   saved.forEach(item=>state.favorites.add(item.id));
   state.saved=more?merge(state.saved||[],saved):saved;
   state.favoriteCursor=nextCursor(snap);
@@ -328,7 +332,9 @@ function orderConstraints(){
   return [db.where(role==='merchant'?'storeId':'customerId','==',state.user.uid),db.orderBy('createdAt','desc')];
 }
 function listenOrders(){
+  const uid=state.user.uid;
   watch(pageQuery('marketOrders',orderConstraints(),null),snapshot=>{
+    if(state.user?.uid!==uid||api.auth.currentUser?.uid!==uid) return false;
     const older=state.olderOrders||[];
     state.orders=merge(rows(snapshot),older.filter(order=>!snapshot.docs.some(doc=>doc.id===order.id)));
     if(!older.length) orderCursor=nextCursor(snapshot);
@@ -336,7 +342,9 @@ function listenOrders(){
   },viewSubscriptions);
 }
 async function olderOrders(){
+  const uid=state.user.uid;
   const snapshot=await api.db.getDocs(pageQuery('marketOrders',orderConstraints(),orderCursor));
+  if(state.user?.uid!==uid||api.auth.currentUser?.uid!==uid) return;
   state.olderOrders=merge(state.olderOrders||[],rows(snapshot));state.orders=merge(state.orders,rows(snapshot));orderCursor=nextCursor(snapshot);
 }
 async function merchantItems(more=false){
@@ -358,7 +366,17 @@ async function session(user){
   if(different) Object.assign(state,{orders:[],olderOrders:[],favorites:new Set(),saved:[],app:null,admin:false,failed:false});
   state.user=user;state.authReady=true;
   if(role==='customer'){
+    state.customerVerified=false;
     if(!user){if(state.screen==='history'||state.screen==='favorites') state.screen='browse';render();return;}
+    render();
+    const allowed=await canOpenCustomerData(api.authSdk,user);
+    if(api.auth.currentUser?.uid!==user.uid) return;
+    state.customerVerified=allowed;
+    if(!allowed){
+      state.screen='browse';render();
+      notify('Verify your email in your account before opening your activity or placing an order.');
+      return;
+    }
     if(state.screen==='auth') state.screen=state.returnTo||'browse';
     listenOrders();
     await favoritePage().catch(error=>notify(error.message,true));
@@ -402,6 +420,7 @@ async function setup(){
     const app=appSdk.initializeApp(firebaseConfig), auth=authSdk.getAuth(app), store=db.getFirestore(app), storage=storageSdk.getStorage(app);
     const functions=fn.getFunctions(app,'northamerica-northeast1');
     api={authSdk,auth,db,store,storageSdk,storage,call:async(name,data)=>(await fn.httpsCallable(functions,name)(data)).data};
+    await useSessionAuth(authSdk,auth);
     authSdk.onAuthStateChanged(auth,user=>session(user).catch(error=>{
       state.failed=true;state.authReady=true;render();notify(error.message,true);
     }));
@@ -454,6 +473,7 @@ async function photoPath(file,existing){
   return upload('merchant-photo-staging/'+state.user.uid+'/'+crypto.randomUUID(),file,true);
 }
 function requireCustomer(view){
+  if(!demo&&state.user&&!state.customerVerified){location.assign('/account/');return false;}
   if(demo||state.user) return true;
   state.returnTo=view;state.screen='auth';render();return false;
 }
@@ -699,7 +719,7 @@ async function submit(form,submitter){
       const email=fields.get('email').trim(),password=fields.get('password');
       if(state.register){
         const result=await api.authSdk.createUserWithEmailAndPassword(api.auth,email,password);
-        if(role==='merchant') await api.authSdk.sendEmailVerification(result.user);
+        await api.authSdk.sendEmailVerification(result.user);
       }else await api.authSdk.signInWithEmailAndPassword(api.auth,email,password);
       return;
     }

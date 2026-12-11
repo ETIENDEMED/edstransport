@@ -1,0 +1,15 @@
+{
+  "name": "eds-firestore-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test customer-rules.test.cjs",
+    "test:web": "node --test customer-web.test.cjs",
+    "test:alerts": "node --test booking-alerts.test.cjs",
+    "test:moving": "node --test moving-requests.test.cjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.0",
+    "firebase": "^12.0.0",
+    "playwright": "^1.60.0"
+  }
+}

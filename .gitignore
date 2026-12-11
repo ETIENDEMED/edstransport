@@ -4,6 +4,7 @@
 .env.*
 !.env.example
 node_modules/
+dist/
 
 # Provider files, release credentials and local logs
 *.log
