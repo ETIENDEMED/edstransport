@@ -72,6 +72,12 @@ test('signup, email verification, profile and private ride history', {timeout: 9
         }`
     });
   });
+  // The callable's pricing, coverage checks, and money totals are exercised in test:alberta.
+  await context.route(`https://northamerica-northeast1-${projectId}.cloudfunctions.net/estimateEdRide`,route=>{
+    const headers={'access-control-allow-origin':'*','access-control-allow-headers':'content-type,authorization'};
+    if(route.request().method()==='OPTIONS') return route.fulfill({status:204,headers});
+    return route.fulfill({contentType:'application/json',headers,body:JSON.stringify({data:{mode:'fixed',totalCents:735}})});
+  });
   // Adapt only the Firebase connection endpoints for the local test. The application and SDK otherwise run unchanged.
   await context.route(origin + '/config.js', async route => {
     const response = await route.fetch();
@@ -142,6 +148,7 @@ test('signup, email verification, profile and private ride history', {timeout: 9
   await pickupPostal.fill('T4S 1V6');
   await destinationPostal.fill('T0M 1R0');
   await review.click();
+  await page.getByText(/Estimated fare.*7\.35.*including GST/).waitFor();
   await button('Send ride request').click();
   await page.getByRole('link',{name:'Sign in to continue'}).click();
   await page.getByRole('main').getByRole('link',{name:'Sign Up',exact:true}).click();

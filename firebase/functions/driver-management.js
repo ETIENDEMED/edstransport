@@ -4,6 +4,7 @@ const { FieldValue, Timestamp, AggregateField } = require('firebase-admin/firest
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const {normalizePostal,outsideAlberta,verifiedAlbertaRide} = require('./ride-fares');
 
 const kinds = ['photo','license','registration','insurance','record','inspection'];
 const checks = ['identity','license','registration','insurance','criminalRecord','vehicleInspection'];
@@ -180,6 +181,10 @@ function driverManagement(db, region) {
         tx.delete(currentRef.collection('offers').doc(tripId));
         if (current?.offerTripId===tripId) tx.update(currentRef,{offerTripId:FieldValue.delete(),offerUntil:FieldValue.delete()});
       }
+      if (trip.category==='ride'&&!verifiedAlbertaRide(trip)) {
+        tx.delete(item);
+        return;
+      }
       if (!selected) {
         tx.update(item,{offeredTo:FieldValue.delete(),nextAt:Timestamp.fromMillis(now+60000),skipped:[]});
         return;
@@ -193,15 +198,48 @@ function driverManagement(db, region) {
     });
   }
 
+  function queueTrip(tx,item,trip) {
+    const now=Date.now();
+    tx.create(item,{nextAt:Timestamp.fromMillis(Math.max(now,(trip.scheduledAt?.toMillis()||now)-dispatchAheadMs)),skipped:[]});
+  }
+
+  const verifyEdRideCoverage = call(async (data,auth)=>{
+    const {tripId}=data;
+    const pickupPostal=normalizePostal(data.pickupPostal),destinationPostal=normalizePostal(data.destinationPostal);
+    if(!validId(tripId)||!pickupPostal||!destinationPostal||data.verified!==true){
+      fail('invalid-argument','Verify both addresses and full Alberta postal codes before dispatch.');
+    }
+    const ref=trips.doc(tripId),item=queue.doc(tripId);
+    const queued=await db.runTransaction(async tx=>{
+      const [snapshot,pending]=await tx.getAll(ref,item);
+      const trip=snapshot.data();
+      if(trip?.category!=='ride'||trip.status==='cancelled') fail('failed-precondition','Choose an available passenger trip.');
+      if(outsideAlberta(trip.pickup,trip.pickupPostal)||outsideAlberta(trip.destination,trip.destinationPostal)){
+        fail('failed-precondition','ED’S passenger operations are limited to Alberta. Correct the addresses with the customer.');
+      }
+      if(verifiedAlbertaRide(trip)){
+        if(trip.rideCoverage.pickupPostal!==pickupPostal||trip.rideCoverage.destinationPostal!==destinationPostal){
+          fail('failed-precondition','This ride was already verified. Contact dispatch to correct the booking.');
+        }
+        return false;
+      }
+      tx.update(ref,{rideCoverage:{province:'AB',pickupPostal,destinationPostal,verifiedAt:stamp()}});
+      if(trip.status!=='requested'||pending.exists) return false;
+      queueTrip(tx,item,trip);
+      return true;
+    });
+    if(queued) await allocate(tripId).catch(error=>console.error('Dispatch retry scheduled',error.code));
+    return {verified:true};
+  },auth=>auth.token.dispatcher===true||admin(auth)||auth.token.paymentAdmin===true);
+
   const enqueueTrip = onDocumentCreated({region,document:'trips/{tripId}',retry:true},async event => {
     const {tripId}=event.params;
     const ref=trips.doc(tripId), item=queue.doc(tripId);
     await db.runTransaction(async tx=>{
       const [tripDoc,itemDoc]=await tx.getAll(ref,item);
       const trip=tripDoc.data();
-      if (trip?.status!=='requested' || itemDoc.exists) return;
-      const now=Date.now();
-      tx.create(item,{nextAt:Timestamp.fromMillis(Math.max(now,(trip.scheduledAt?.toMillis()||now)-dispatchAheadMs)),skipped:[]});
+      if (trip?.status!=='requested' || itemDoc.exists || (trip.category==='ride'&&!verifiedAlbertaRide(trip))) return;
+      queueTrip(tx,item,trip);
     });
     await allocate(tripId);
   });
@@ -221,6 +259,7 @@ function driverManagement(db, region) {
       if (accept && trip?.driverId===auth.uid && trip.status==='assigned') return;
       if (trip?.status!=='requested' || pending?.offeredTo!==auth.uid || driver.offerTripId!==tripId
           || pending.nextAt.toMillis()<=Date.now()) fail('failed-precondition','This offer has expired.');
+      if (accept && trip.category==='ride'&&!verifiedAlbertaRide(trip)) fail('failed-precondition','Dispatch must verify Alberta coverage before assigning this trip.');
       if (accept && (!online(driver,Date.now())||driver.busy)) fail('failed-precondition','Go online and finish your current assignment first.');
       const clear={offerTripId:FieldValue.delete(),offerUntil:FieldValue.delete()};
       tx.delete(driverRef.collection('offers').doc(tripId));
@@ -256,6 +295,9 @@ function driverManagement(db, region) {
       const trip=tripDoc?.data();
       if (!driverDoc.exists || (tripId && (trip?.driverId!==uid||trip.status!=='completed'))
           || (['ride','delivery'].includes(type)&&trip?.category!==type)) fail('failed-precondition','Select an eligible completed booking for this driver.');
+      if(trip?.category==='ride' && verifiedAlbertaRide(trip) && ['ride','tip'].includes(type)){
+        fail('failed-precondition','Ride earnings and in-app tips are recorded when Payments releases the fare.');
+      }
       tx.create(entry,{type,amountCents,tripId:tripId||null,createdAt:stamp(),day:dayKey(new Date()),recordedBy:auth.uid});
     });
     return {recorded:true};
@@ -290,7 +332,7 @@ function driverManagement(db, region) {
       return [period,Object.fromEntries(results)];
     })));
   });
-  return {submitDriverApplication,reviewDriverApplication,setDriverAvailability,enqueueTrip,processDispatchQueue,answerOffer,recordDriverPayment,driverEarnings,setDriverActivation};
+  return {submitDriverApplication,reviewDriverApplication,setDriverAvailability,enqueueTrip,processDispatchQueue,answerOffer,recordDriverPayment,driverEarnings,setDriverActivation,verifyEdRideCoverage};
 }
 
-module.exports={driverManagement,finishTrip,publicDriver,reportingPeriods};
+module.exports={driverManagement,finishTrip,publicDriver,reportingPeriods,dayKey};

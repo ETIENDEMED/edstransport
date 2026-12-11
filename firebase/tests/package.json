@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node --test customer-rules.test.cjs",
+    "test:alberta": "node --test alberta-pricing.test.cjs",
     "test:web": "node --test customer-web.test.cjs",
     "test:alerts": "node --test booking-alerts.test.cjs",
     "test:moving": "node --test moving-requests.test.cjs",

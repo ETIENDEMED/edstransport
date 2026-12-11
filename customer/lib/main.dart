@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -675,6 +676,7 @@ class Booking extends StatefulWidget {
 class _BookingState extends State<Booking> {
   bool delivery = false;
   bool pending = false;
+  bool estimating = false;
   String service = rides.first;
   final pickup = TextEditingController();
   final destination = TextEditingController();
@@ -722,16 +724,75 @@ class _BookingState extends State<Booking> {
     }
   }
 
+  String normalizedPostal(TextEditingController field) =>
+      field.text.replaceAll(RegExp(r'[ -]'), '').toUpperCase();
+
+  Future<void> checkFare() async {
+    final from = pickup.text.trim(), to = destination.text.trim();
+    if (from.isEmpty || to.isEmpty) {
+      notify(context, 'Enter a pickup address and a destination.');
+      return;
+    }
+    final fromPostal = normalizedPostal(pickupPostal);
+    final toPostal = normalizedPostal(destinationPostal);
+    setState(() => estimating = true);
+    try {
+      final result =
+          await FirebaseFunctions.instanceFor(
+            region: 'northamerica-northeast1',
+          ).httpsCallable('estimateEdRide').call<Data>({
+            'pickup': from,
+            'destination': to,
+            if (fromPostal.isNotEmpty) 'pickupPostal': fromPostal,
+            if (toPostal.isNotEmpty) 'destinationPostal': toPostal,
+          });
+      if (!mounted ||
+          delivery ||
+          from != pickup.text.trim() ||
+          to != destination.text.trim() ||
+          fromPostal != normalizedPostal(pickupPostal) ||
+          toPostal != normalizedPostal(destinationPostal)) {
+        return;
+      }
+      final cents = result.data['totalCents'];
+      final mode = result.data['mode'];
+      final message = switch (mode) {
+        'outside' => 'ED’S offers passenger rides within Alberta.',
+        _ when cents is int =>
+          '${mode == 'from' ? 'Fares start at' : 'Estimated fare'} CA\$${(cents / 100).toStringAsFixed(2)} including GST and applicable fees. ED’S will verify the route before confirming.',
+        _ =>
+          'Request a quote. ED’S will verify your Alberta route and confirm the fare.',
+      };
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Fare estimate'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } on FirebaseException {
+      if (mounted) {
+        notify(context, 'ED’S will verify the route and confirm the fare.');
+      }
+    } finally {
+      if (mounted) setState(() => estimating = false);
+    }
+  }
+
   Future<void> submit() async {
     final from = pickup.text.trim();
     final to = destination.text.trim();
     final postalPattern = RegExp(
       r'^T[0-9][ABCEGHJ-NPRSTV-Z][0-9][ABCEGHJ-NPRSTV-Z][0-9]$',
     );
-    String normalized(TextEditingController field) =>
-        field.text.replaceAll(RegExp(r'[ -]'), '').toUpperCase();
-    final fromPostal = delivery ? '' : normalized(pickupPostal);
-    final toPostal = delivery ? '' : normalized(destinationPostal);
+    final fromPostal = delivery ? '' : normalizedPostal(pickupPostal);
+    final toPostal = delivery ? '' : normalizedPostal(destinationPostal);
     if ([
       fromPostal,
       toPostal,
@@ -899,6 +960,11 @@ class _BookingState extends State<Booking> {
           ],
         ),
       ),
+      if (!delivery)
+        OutlinedButton(
+          onPressed: estimating || pending ? null : checkFare,
+          child: Text(estimating ? 'Checking fare…' : 'See fare estimate'),
+        ),
       const SizedBox(height: 8),
       FilledButton(
         style: FilledButton.styleFrom(

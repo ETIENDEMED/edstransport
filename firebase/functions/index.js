@@ -8,6 +8,8 @@ initializeApp();
 const db = getFirestore();
 const region = 'northamerica-northeast1';
 const {driverManagement,finishTrip,publicDriver} = require('./driver-management');
+const {verifiedAlbertaRide,outsideAlberta} = require('./ride-fares');
+Object.assign(exports, require('./ride-pricing').ridePricing(db,region));
 Object.assign(exports, driverManagement(db, region));
 Object.assign(exports, require("./marketplace").marketplace(db, region));
 Object.assign(exports, require("./payments").payments(db, region));
@@ -22,7 +24,8 @@ exports.newRideBookingAlerts = onDocumentCreated({
   region, document:'trips/{tripId}', retry:true, secrets:[bookingAlertSettings]
 }, async event => {
   const trip = event.data?.data();
-  if (trip?.category !== 'ride' || trip.status !== 'requested') return;
+  if (trip?.category !== 'ride' || trip.status !== 'requested' ||
+      outsideAlberta(trip.pickup,trip.pickupPostal) || outsideAlberta(trip.destination,trip.destinationPostal)) return;
   await sendBookingAlerts(db, event.params.tripId, bookingAlertSettings.value());
 });
 exports.newMovingRequestAlerts = onDocumentCreated({
@@ -62,6 +65,9 @@ exports.updateTrip = onCall({region}, async request => {
     }
     if (trip.status === status && (status !== 'assigned' || trip.driverId === driverId)) return;
     if (!next[trip.status]?.includes(status)) throw new HttpsError('failed-precondition','Invalid trip transition.');
+    if (status==='assigned'&&trip.category==='ride'&&!verifiedAlbertaRide(trip)) {
+      throw new HttpsError('failed-precondition','Verify both Alberta addresses before assigning a driver.');
+    }
     const pending=trip.status==='requested'?(await tx.get(queueRef)).data():null;
     const offeredRef=pending?.offeredTo?db.collection('drivers').doc(pending.offeredTo):null;
     const offered=offeredRef?(offeredRef.id===driverRef?.id?driver:(await tx.get(offeredRef)).data()):null;
