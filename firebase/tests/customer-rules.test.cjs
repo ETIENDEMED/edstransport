@@ -20,6 +20,7 @@ before(async()=>{
       setDoc(doc(db,'customers/customer-a'),profile),
       setDoc(doc(db,'trips/one'),{...trip,createdAt:Timestamp.now()}),
       setDoc(doc(db,'movingRequests/first'),{customerId:'customer-a',createdAt:Timestamp.now()}),
+      setDoc(doc(db,'movingRequests/first/stops/0'),{address:'Private stop',position:0}),
       setDoc(doc(db,'marketOrders/first'),{customerId:'customer-a',storeId:'merchant-a',createdAt:Timestamp.now()}),
       setDoc(doc(db,'payments/trip_one'),{customerId:'customer-a',totalCents:1900})
     ]);
@@ -36,6 +37,13 @@ test('moving requests are private to their owner and dispatch',async()=>{
   await assertFails(getDoc(doc(other,'movingRequests/first')));
   await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(),'movingRequests/first')));
   await assertFails(setDoc(doc(owner,'movingRequests/first'),{customerId:'customer-a',status:'confirmed'}));
+  await assertSucceeds(getDoc(doc(owner,'movingRequests/first/stops/0')));
+  await assertFails(getDoc(doc(other,'movingRequests/first/stops/0')));
+  await assertFails(setDoc(doc(other,'movingRequests/first/documents/file'),{name:'Sample',createdAt:serverTimestamp()}));
+  const draft='customers/customer-a/movingDrafts/0e07da37-f4ce-475f-88c2-935ab8925644';
+  await assertSucceeds(setDoc(doc(owner,draft),{form:{kind:'booking'},step:0,updatedAt:serverTimestamp()}));
+  await assertFails(getDoc(doc(other,draft)));
+  await assertFails(setDoc(doc(other,draft),{form:{kind:'booking'},step:0,updatedAt:serverTimestamp()}));
 });
 after(async()=>{await env?.cleanup();});
 test('verified customers can view and edit only their own profile',async()=>{

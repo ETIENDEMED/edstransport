@@ -1,5 +1,6 @@
 import {firebaseConfig} from './config.js';
-import {formatMovingDay} from './ride-planner.js';
+import {movingApi} from './moving/api.js';
+import {mountMyMoves} from './moving/dashboard.js';
 import {canOpenCustomerData, useSessionAuth} from './customer-access.js';
 
 const providers = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -40,6 +41,15 @@ function accountReturn(next) {
   try {
     const target = new URL(next,location.origin);
     if (target.origin !== location.origin) return null;
+    if (['/moving/book/','/moving/quote/'].includes(target.pathname)) {
+      const allowed = new URLSearchParams();
+      for (const key of ['draft','edit']) {
+        const id=target.searchParams.get(key);
+        if (id && /^[0-9a-f-]{36}$/.test(id)) allowed.set(key,id);
+      }
+      if (target.searchParams.get('resume')==='move') allowed.set('resume','move');
+      return {href:target.pathname+(allowed.size?'?'+allowed:''),label:'Return to your moving request'};
+    }
     if (target.pathname === '/pay/') return {href:target.pathname+target.search,label:'Continue to payment'};
     if (['/','/book/','/airport/','/medical/','/delivery/','/grocery/','/moving/'].includes(target.pathname)
         && target.searchParams.get('resume') === 'ride') {
@@ -72,6 +82,11 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
   shell.append(heading,panel);
   main.replaceChildren(section);
   document.title = title+' | ED’S Transport & Delivery';
+  if (!config && options.get('view')==='moves') {
+    panel.append(element('p','My Moves is available when online accounts are connected. For a request sent by email, contact ED’S.'),
+      link('Contact ED’S Moving & Logistics','/moving/contact/'));
+    return;
+  }
   if (!config) {
     panel.append(element('p','Customer accounts are unavailable on this preview.'),link('Request a Ride','/book/'));
     return;
@@ -161,6 +176,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     });
     const alternate = new URL('/account/',location.origin);
     if (!signup) alternate.searchParams.set('mode','signup');
+    if (options.get('view')==='moves') alternate.searchParams.set('view','moves');
     if (next) alternate.searchParams.set('next',next.href);
     const change = element('p',signup?'Already have an account? ':'New to ED’S? ','account-switch');
     const toggle = element('a',signup?'Sign In':'Sign Up');
@@ -195,7 +211,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     toolbar.append(signOut());
     const content = element('div',null,'customer-content');
     const navigation = element('div',null,'customer-actions customer-tabs');
-    const views = [['My profile',showProfile],['Ride history',()=>showHistory('trips','Ride history','No rides or deliveries yet.')],['Orders',()=>showHistory('marketOrders','Orders','No orders yet.')],['Moving requests',()=>showHistory('movingRequests','Moving requests','No moving requests yet.')]];
+    const views = [['My profile',showProfile],['Ride history',()=>showHistory('trips','Ride history','No rides or deliveries yet.')],['Orders',()=>showHistory('marketOrders','Orders','No orders yet.')],['My Moves',async visit=>{const api=await movingApi();if(isCurrent()&&visit===opened)await mountMyMoves(content,api,user,()=>isCurrent()&&visit===opened);}]];
     let view = 0;
     let opened = 0;
     for (const [index,[name]] of views.entries()) {
@@ -204,7 +220,7 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
       navigation.append(button);
     }
     panel.replaceChildren(toolbar,navigation,content,status);
-    open(0);
+    open(options.get('view')==='moves'?views.length-1:0);
 
     function open(index) {
       view = index;
@@ -243,7 +259,6 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
     async function showHistory(kind,title,emptyMessage) {
       const visit = opened;
       const isTrip = kind==='trips';
-      const isMove = kind==='movingRequests';
       const list = element('ul',null,'customer-records');
       const more = action('Load more',()=>loadMore().catch(()=>{if(isCurrent() && opened===visit) status.textContent='Couldn’t load more. Try again.';}));
       more.hidden = true;
@@ -261,11 +276,10 @@ export async function mountCustomerAccount(main,{config=firebaseConfig, loadServ
             const data = record.data();
             const item = element('li');
             const time = data.createdAt?.toDate?.();
-            item.append(element('h3',isMove?'Moving service':isTrip?data.service||'Ride or delivery':data.storeName||'Marketplace order'),
-              element('p',[states[data.status]||'Status unavailable',isMove?formatMovingDay(data.movingDay):time && Number.isFinite(time.valueOf())?shortDate.format(time):''].filter(Boolean).join(' · ')));
-            if (isTrip || isMove) item.append(element('p',[data.pickup,data.destination].filter(x=>typeof x==='string').join(' to ')));
-            if (isMove) item.append(element('p','Reference '+record.id));
-            if (!isMove && !['cancelled','rejected'].includes(data.status)) {
+            item.append(element('h3',isTrip?data.service||'Ride or delivery':data.storeName||'Marketplace order'),
+              element('p',[states[data.status]||'Status unavailable',time && Number.isFinite(time.valueOf())?shortDate.format(time):''].filter(Boolean).join(' · ')));
+            if (isTrip) item.append(element('p',[data.pickup,data.destination].filter(x=>typeof x==='string').join(' to ')));
+            if (!['cancelled','rejected'].includes(data.status)) {
               const orderId = isTrip?data.marketOrderId:record.id;
               item.append(link('View payment','/pay/?'+new URLSearchParams({kind:orderId?'order':'trip',ref:orderId||record.id})));
             }

@@ -137,7 +137,7 @@ function adminPage(){
       <div class="actions">${btn('Cancel booking',`type="button" data-action="cancel" data-id="${e(trip.id)}"`,'outline')}</div>
     </article>`,'No active assignments.');
     const moves=list(state.moves,move=>`<article class="ops-job"><h3>${e(move.movingDay)}</h3><p>${e(move.pickup)} to ${e(move.destination)}</p><p>${e(move.pickupDetails)}</p><p>Customer contact ${e(move.contact)}</p><p>Reference ${e(move.id)}</p></article>`,'No moving requests.');
-    return `<h1>Dispatch queue</h1><div class="ops-panels">${section('Requested jobs',cards)}${section('Active assignments',assigned)}${section('Moving requests',moves)}</div>`;
+    return `<h1>Dispatch queue</h1><div class="ops-panels">${section('Requested jobs',cards)}${section('Active assignments',assigned)}${section('Moving requests',moves+'<a class="btn blue" href="/admin/moving/">Open Moving Operations</a>')}</div>`;
   }
   return `<h1>Driver payments</h1><div class="ops-panels">${section('Record earnings',`<form class="ops-form ops-stack" data-form="payment">
     <label>Driver account ID<input name="uid" required list="driver-ids" maxlength="128" value="${e(state.ledgerDriver)}"><datalist id="driver-ids">${state.drivers.map(d=>`<option value="${e(d.id)}">${e(d.name)}</option>`).join('')}</datalist></label>

@@ -14,6 +14,8 @@ import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import 'moving.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 const blue = Color(0xff003da5);
@@ -629,6 +631,7 @@ class _DashboardState extends State<Dashboard> {
       children: [
         Booking(uid: widget.user.uid, onBooked: () => setState(() => tab = 1)),
         History(uid: widget.user.uid),
+        MyMoves(user: widget.user),
         Profile(
           user: widget.user,
           notifications: registerNotifications,
@@ -645,6 +648,10 @@ class _DashboardState extends State<Dashboard> {
           label: 'Book',
         ),
         NavigationDestination(icon: Icon(Icons.history), label: 'Trips'),
+        NavigationDestination(
+          icon: Icon(Icons.local_shipping_outlined),
+          label: 'Moving',
+        ),
         NavigationDestination(
           icon: Icon(Icons.person_outline),
           label: 'Profile',

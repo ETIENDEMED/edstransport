@@ -1,0 +1,36 @@
+{
+  "services": [
+    {"id":"residential","name":"Residential moving","icon":"home","description":"Plan a household move and tell us what you want to bring.","active":true},
+    {"id":"apartment","name":"Apartment and condo moving","icon":"building","description":"Plan around elevators, loading access and building rules.","active":true},
+    {"id":"commercial","name":"Commercial and office moving","icon":"briefcase","description":"Share your office inventory, access and preferred moving window.","active":true},
+    {"id":"local","name":"Local moving","icon":"pin","description":"Move between homes or other addresses in Central Alberta.","active":true},
+    {"id":"long-distance","name":"Long-distance moving","icon":"route","description":"Request a quote for a move beyond our local service area.","active":true},
+    {"id":"furniture-delivery","name":"Furniture and appliance delivery","icon":"box","description":"Arrange pickup and drop-off for furniture or appliances.","active":true},
+    {"id":"student","name":"Student moving","icon":"book","description":"Move between student housing, home or storage.","active":true},
+    {"id":"senior","name":"Senior relocation assistance","icon":"home","description":"Plan a move with room to coordinate access and family help.","active":true},
+    {"id":"labour","name":"Labour-only moving","icon":"people","description":"Request loading or unloading help for your own vehicle or container.","active":true},
+    {"id":"packing","name":"Packing and unpacking","icon":"box","description":"Tell us which rooms or items need packing or unpacking.","active":true},
+    {"id":"assembly","name":"Furniture disassembly and reassembly","icon":"tool","description":"List any pieces that need to be taken apart or put together.","active":true},
+    {"id":"storage","name":"Storage transportation","icon":"building","description":"Arrange transportation to or from a storage facility.","active":true},
+    {"id":"marketplace","name":"Marketplace furniture pickup","icon":"tag","description":"Share the seller’s pickup arrangements and the item dimensions.","active":true},
+    {"id":"single-item","name":"Small and single-item moving","icon":"box","description":"Request a move for one large item or a small load.","active":true},
+    {"id":"same-day","name":"Same-day moving","icon":"clock","description":"Ask about a move today. Availability depends on the crew and vehicle.","active":true}
+  ],
+  "areas": [
+    {"id":"red-deer","name":"Red Deer","boundary":"","postalCodes":[],"active":true},
+    {"id":"springbrook","name":"Springbrook","boundary":"","postalCodes":[],"active":true},
+    {"id":"penhold","name":"Penhold","boundary":"","postalCodes":[],"active":true},
+    {"id":"gasoline-alley","name":"Gasoline Alley","boundary":"","postalCodes":[],"active":true},
+    {"id":"innisfail","name":"Innisfail","boundary":"","postalCodes":[],"active":true},
+    {"id":"blackfalds","name":"Blackfalds","boundary":"","postalCodes":[],"active":true},
+    {"id":"lacombe","name":"Lacombe","boundary":"","postalCodes":[],"active":true},
+    {"id":"sylvan-lake","name":"Sylvan Lake","boundary":"","postalCodes":[],"active":true}
+  ],
+  "addons": [
+    {"id":"packing","name":"Packing","active":true},
+    {"id":"unpacking","name":"Unpacking","active":true},
+    {"id":"assembly","name":"Furniture disassembly and reassembly","active":true},
+    {"id":"loading","name":"Loading and unloading help","active":true}
+  ],
+  "destinations": []
+}

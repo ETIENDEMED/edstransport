@@ -3,6 +3,19 @@ service firebase.storage {
   match /b/{bucket}/o {
     function owner(uid) { return request.auth != null && request.auth.uid == uid; }
     function admin() { return request.auth != null && request.auth.token.get('driverAdmin', false) == true; }
+    function dispatcher() { return admin() || (request.auth != null && request.auth.token.get('dispatcher', false) == true); }
+    function movingCustomer(id) {
+      return request.auth != null &&
+        request.auth.uid == firestore.get(/databases/(default)/documents/movingRequests/$(id)).data.customerId &&
+        (request.auth.token.get('email_verified', false) == true ||
+         request.auth.token.get('firebase', {}).get('sign_in_provider', '') in ['google.com','apple.com','facebook.com','phone']);
+    }
+    match /moving-documents/{id}/{file} {
+      allow get: if dispatcher() || movingCustomer(id);
+      allow create: if dispatcher() && firestore.exists(/databases/(default)/documents/movingRequests/$(id))
+        && file.matches('[0-9a-f-]{36}') && request.resource.size > 0 && request.resource.size <= 10485760
+        && request.resource.contentType in ['application/pdf','image/jpeg','image/png','image/webp'];
+    }
     match /merchant-documents/{uid}/{batch}/{kind} {
       allow get: if owner(uid) || (request.auth != null && request.auth.token.get('merchantAdmin', false) == true);
       allow create: if resource == null && owner(uid) && request.auth.token.email_verified == true

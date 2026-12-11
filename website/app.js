@@ -35,7 +35,6 @@ const pages = {
   airport:['Airport Transportation','Start your trip on the right foot.','Schedule a ride to or from the airport with your terminal as a pickup or destination.','For airport pickups, add the terminal or designated pickup area to the address so your driver can find you.'],
   grocery:['Grocery Delivery','Groceries to your door.','Place your order with the store, then request delivery to your home.','Have the store address and your order pickup details ready when you book.'],
   medical:['Medical Appointments','Plan your ride to your appointment.','Request scheduled transportation to a clinic, hospital or other appointment.','For a return trip, submit a separate request when you know your pickup time. For a medical emergency, call 911.'],
-  moving:['Moving Services','Request a moving day','Choose a day and tell us what you need moved in Central Alberta.','Enter both addresses and describe the items, stairs, or elevator access. ED’S will confirm availability and price before booking.'],
   contact:['Contact','Get in touch with ED’s.','Ask about service coverage, bookings, or deliveries in Alberta.','To help with an existing booking, include your booking reference.']
 };
 const communityPhotos = `<div class="community-photos" aria-label="Photos of Springbrook and Penhold">
@@ -45,6 +44,8 @@ const communityPhotos = `<div class="community-photos" aria-label="Photos of Spr
 const main = document.querySelector('main');
 if(route==='home'){
   main.innerHTML = `<section class="hero"><div class="wrap hero-inner"><div class="hero-copy"><div class="eyebrow">Springbrook · Penhold · Central Alberta</div><h1>Request a Ride <br><span>with ED’S</span></h1><p>Request a ride now or schedule a pickup in Central Alberta.</p><a class="hero-coverage" href="#service-area">Check our service area</a></div><img class="mobile-car" src="/eds-corolla.webp" alt="ED’s branded black Toyota Corolla" width="1672" height="941">${ridePlanner(route,Boolean(firebaseConfig))}</div></section><div class="wrap">${serviceInfo}</div><section class="strip"><div class="wrap"><span>${icon('pin')} Alberta focused</span><span>${icon('clock')} Scheduled rides</span><span>${icon('people')} Community first</span></div></section><section class="section"><div class="wrap"><div class="center"><div class="eyebrow">Our services</div><h2>Find the right ride</h2><p class="intro">Book local, scheduled, airport, medical or out-of-town transportation. Delivery services are also available.</p></div><div class="cards">${services.map(card).join('')}</div></div></section><section class="section pale"><div class="wrap split"><div class="copy"><div class="eyebrow">Our mission</div><h2>Connecting Central Alberta.</h2><p class="intro">ED’S helps bridge gaps in rural transit with safe, dependable rides at fair, transparent prices. We help workers, students, and neighbours across Red Deer County and nearby communities get to work, school, and essential errands so they can stay connected and independent.</p>${button('/about/','Meet ED’s','blue')}</div>${communityPhotos}</div></section>`;
+}else if(route==='moving'){
+  import('./moving/site.js').then(({mountMovingSite})=>mountMovingSite(main)).catch(()=>{main.textContent='Moving services could not load. Please try again.';});
 }else if(route==='account'){
   import('./customer-account.js').then(({mountCustomerAccount})=>mountCustomerAccount(main))
     .catch(()=>{main.textContent='Customer accounts could not load. Please try again.';});
@@ -98,18 +99,6 @@ async function sendRide(values) {
   if (account.currentUser?.uid!==user.uid) return {signIn:true};
   const fingerprint=JSON.stringify([user.uid,values]);
   let attempt=submissionAttempts.get(booking);
-  if (values.category==='moving') {
-    if (attempt?.fingerprint!==fingerprint) {
-      attempt={fingerprint,id:crypto.randomUUID()};
-      submissionAttempts.set(booking,attempt);
-    }
-    const {getFunctions,httpsCallable}=await import('https://www.gstatic.com/firebasejs/11.10.0/firebase-functions.js');
-    if (account.currentUser?.uid!==user.uid) return {signIn:true};
-    const submitMove=httpsCallable(getFunctions(account.app,'northamerica-northeast1'),'requestMove');
-    const result=await submitMove({...values,id:attempt.id});
-    submissionAttempts.delete(booking);
-    return result.data;
-  }
   if (attempt?.fingerprint!==fingerprint) {
     attempt={fingerprint,ref:db.doc(db.collection(store,'trips'))};
     submissionAttempts.set(booking,attempt);
