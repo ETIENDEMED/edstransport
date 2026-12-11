@@ -18,7 +18,7 @@ const inspection={brakes:'Brakes and parking brake',tires:'Tires and wheels',lig
 const statuses={requested:'Requested',assigned:'Assigned',en_route:'En route',in_progress:'In progress',completed:'Completed',cancelled:'Cancelled'};
 const ledgerTypes={completed_ride:'Completed rides',completed_delivery:'Completed deliveries',ride:'Ride revenue',delivery:'Delivery revenue',tip:'Tips',bonus:'Bonuses'};
 const periodLabels={daily:'Today',weekly:'This week',monthly:'This month'};
-const nav=staff?{applications:'Applications',directory:'Drivers',dispatch:'Dispatch',payments:'Payments'}:{overview:'Overview',scheduled:'Scheduled',deliveries:'Deliveries',history:'Completed trips',earnings:'Earnings'};
+const nav=staff?{applications:'Applications',directory:'Drivers',dispatch:'Dispatch',payments:'Payments'}:{overview:'Overview',scheduled:'Scheduled',deliveries:'Deliveries',moving:'Moving jobs',history:'Completed trips',earnings:'Earnings'};
 const quick={overview:'Your shift',scheduled:'Scheduled rides',deliveries:'Delivery jobs',history:'Completed trips',earnings:'Earnings',applications:'Driver applications',directory:'Driver directory',dispatch:'Dispatch queue',payments:'Driver payments'};
 const state={page:Object.keys(nav)[0],demo:!firebaseConfig,user:null,driver:null,application:null,offers:[],active:[],history:[],applications:[],requested:[],moves:[],drivers:[],earnings:null,ledger:[],lastHistory:null,notice:'',bad:false};
 let api,unsubscribe=[],heartbeat,gps,gpsTrip,lastGps=0,refreshEarnings,signingOut=false,locked=false;
@@ -87,6 +87,7 @@ function earnings(){
 }
 function driverPage(){
   const offers=displayedOffers();
+  if(state.page==='moving') return '<h1>Moving jobs</h1><a class="btn blue" href="/driver/moving/">Open mover portal</a>';
   if(state.page==='overview'){
     return `<div class="ops-head"><div><div class="eyebrow">Driver dashboard</div><h1>Your shift</h1><p class="muted">Welcome, ${e(state.driver?.name||'driver')}.</p></div>
       <div>${badge(badgeOnline()?'Online':'Offline',badgeOnline())}<div class="actions">${btn(badgeOnline()?'Go offline':'Go online','data-action="availability"')}</div></div></div>

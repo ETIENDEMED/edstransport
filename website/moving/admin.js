@@ -10,7 +10,7 @@ const next={
 };
 const fileTypes=['application/pdf','image/jpeg','image/png','image/webp'];
 const feedback=message=>{const p=root.querySelector('[role=status]');if(p)p.textContent=message;};
-let api, expected;
+let api, expected, watchingAuth;
 const enabled=()=>api.auth.currentUser?.uid===expected;
 
 function text(name,label,value,max,required=false){
@@ -28,13 +28,64 @@ function itemFields(section,item={}){
     ${['areas','destinations'].includes(section)?text('boundary','Boundary description',item.boundary,250)+text('postalCodes','Postal codes or prefixes, separated by commas',(item.postalCodes||[]).join(', '),1000):''}
     <label><input type="checkbox" name="active" ${item.active!==false?'checked':''}> Active</label>`;
 }
-function moveCard(doc){
+const fleetStates={available:'Available',maintenance:'Maintenance',inactive:'Inactive'};
+const unitLabel=item=>item.reference?item.label+' · '+item.reference:item.label;
+
+function fleetEditor(item={}){
+  const selected=(values,value)=>Object.entries(values).map(([key,label])=>
+    `<option value="${key}" ${value===key?'selected':''}>${label}</option>`).join('');
+  return `<details class="moving-record"><summary>${item.id?e(unitLabel(item))+' · '+e(fleetStates[item.status]):'Add fleet item'}</summary>
+    <form data-fleet>
+      <label>Item ID<input name="id" value="${e(item.id)}" maxlength="60" pattern="[a-z0-9]+(-[a-z0-9]+)*" ${item.id?'readonly':'required'}></label>
+      ${text('label','Item name',item.label,90,true)}${text('reference','Plate or asset number',item.reference,60)}
+      <label>Item type<select name="kind" ${item.id?'disabled':''}>${selected({vehicle:'Vehicle',equipment:'Equipment'},item.kind)}</select></label>
+      <label>Fleet status<select name="status">${selected(fleetStates,item.status)}</select></label>
+      ${item.id?`<p>Open moving reservations: ${e(item.reservedCount||0)}</p>`:''}
+      <button type="submit" class="btn blue">Save fleet item</button>
+    </form></details>`;
+}
+
+function assignmentEditor(id,current,drivers,fleet){
+  const approved=drivers.filter(item=>item.active || current?.moverIds.includes(item.id));
+  const vehicles=fleet.filter(item=>item.kind==='vehicle' && (item.status==='available'||item.id===current?.vehicleId));
+  const equipment=fleet.filter(item=>item.kind==='equipment' && (item.status==='available'||current?.equipmentIds.includes(item.id)));
+  return `<details><summary>${current?'Edit crew and fleet assignment':'Assign crew and fleet'}</summary>
+    <form data-assignment="${e(id)}" data-version="${current?.version||0}">
+      <p>Selected crew and fleet are reserved for this moving day in Alberta.</p>
+      <fieldset><legend>Crew members</legend>${approved.map(item=>
+        `<label><input type="checkbox" name="mover" value="${e(item.id)}" ${current?.moverIds.includes(item.id)?'checked':''}>
+          ${e(item.name||item.id)}${item.active?'':' (inactive)'}</label>`).join('')||'<p>No approved driver accounts available.</p>'}
+      </fieldset>
+      <label>Vehicle<select name="vehicle"><option value="">No vehicle required</option>${vehicles.map(item=>
+        `<option value="${e(item.id)}" ${item.id===current?.vehicleId?'selected':''}>${e(unitLabel(item))}</option>`).join('')}</select></label>
+      <fieldset><legend>Equipment</legend>${equipment.map(item=>
+        `<label><input type="checkbox" name="equipment" value="${e(item.id)}" ${current?.equipmentIds.includes(item.id)?'checked':''}>
+          ${e(unitLabel(item))}</label>`).join('')||'<p>No available equipment.</p>'}
+      </fieldset>
+      <button type="submit" class="btn blue" ${approved.length?'':'disabled'}>Save assignment</button>
+    </form></details>`;
+}
+
+async function readDirectory(db,store,name){
+  const groups=[];
+  let after;
+  do{
+    const query=db.query(db.collection(store,name),db.orderBy(db.documentId()),...(after?[db.startAfter(after)]:[]),db.limit(50));
+    const page=await db.getDocsFromServer(query);
+    groups.push(...page.docs.map(doc=>({id:doc.id,...doc.data()})));
+    after=page.size===50?page.docs.at(-1):undefined;
+  }while(after && enabled());
+  return groups;
+}
+
+function moveCard(doc,assignment,drivers,fleet){
   const data=doc.data(), options=next[data.status]||[];
   return `<article class="moving-record"><h3>${e(data.serviceName||'Moving service')}</h3>
     <p>${e(data.movingDay)} · ${e(data.preferredTime||'Time pending')} · ${e(moveStatus[data.status]||data.status)}</p>
     <p>${e(data.pickup)} to ${e(data.destination)}</p><p>${e(data.pickupDetails)}</p>
     <p>${e(data.contactName)} ${e(data.contact)}</p><p>Reference ${e(doc.id)}</p>
     <details data-info="${e(doc.id)}"><summary>Access, stops and support</summary><div></div></details>
+    ${data.status==='confirmed'?assignmentEditor(doc.id,assignment,drivers,fleet):''}
     ${options.length?`<form data-update="${e(doc.id)}"><label>Next status<select name="status">${options.map(status=>`<option value="${status}">${moveStatus[status]}</option>`).join('')}</select></label>
     <label>Quote in CAD<input name="amount" type="number" min="0" max="1000000" step="0.01"></label>
     <button class="btn blue" type="submit">Update status</button></form>`:''}
@@ -56,14 +107,48 @@ async function show(){
   if(!api?.auth.currentUser){root.innerHTML='<p>Sign in with a dispatch or administrator account.</p><a class="btn blue" href="/admin/">Open dispatch sign-in</a>';return;}
   const current=api.auth.currentUser;
   expected=current.uid;
+  if(!watchingAuth){
+    watchingAuth=api.auth.onAuthStateChanged(user=>{
+      if(user?.uid!==expected) root.textContent='Your dispatch session changed. Sign in again to continue.';
+    });
+  }
   const {claims}=await current.getIdTokenResult();
   if(!enabled()||(!claims.driverAdmin&&!claims.dispatcher)){root.textContent='A dispatch account is required.';return;}
   const {db,store}=api;
-  const [catalog,records]=await Promise.all([loadCatalog(api),db.getDocsFromServer(db.query(db.collection(store,'movingRequests'),db.orderBy('createdAt','desc'),db.limit(25)))]);
+  const [catalog,records,drivers,fleet]=await Promise.all([
+    loadCatalog(api),db.getDocsFromServer(db.query(db.collection(store,'movingRequests'),db.orderBy('createdAt','desc'),db.limit(25))),
+    readDirectory(db,store,'drivers'),readDirectory(db,store,'movingFleet')
+  ]);
+  const confirmed=records.docs.filter(doc=>doc.get('status')==='confirmed').map(doc=>doc.id);
+  const assignments=confirmed.length?await db.getDocsFromServer(db.query(
+    db.collection(store,'movingAssignments'),db.where(db.documentId(),'in',confirmed),db.limit(25)
+  )):null;
   if(!enabled())return;
+  const assigned=new Map(assignments?.docs.map(doc=>[doc.id,doc.data()]));
   root.innerHTML=`<div class="moving-admin"><p role="status"></p>
-    <h2>Recent moving requests</h2>${records.size?records.docs.map(moveCard).join(''):'<p>No moving requests.</p>'}
-    ${claims.driverAdmin?`<h2>Moving catalog</h2>${Object.entries(catalogSections).map(([key])=>catalogEditor(key,catalog[key]||[])).join('')}`:''}</div>`;
+    <h2>Recent moving requests</h2>${records.size?records.docs.map(doc=>moveCard(doc,assigned.get(doc.id),drivers,fleet)).join(''):'<p>No moving requests.</p>'}
+    ${claims.driverAdmin?`<h2>Fleet and equipment</h2>${fleetEditor()}${fleet.map(fleetEditor).join('')}
+      <h2>Moving catalog</h2>${Object.entries(catalogSections).map(([key])=>catalogEditor(key,catalog[key]||[])).join('')}`:''}</div>`;
+  for(const form of root.querySelectorAll('[data-fleet]')){
+    bindForm(form,async data=>{
+      await api.call('saveMovingAsset',{
+        id:data.get('id'),label:data.get('label'),reference:data.get('reference'),
+        kind:form.elements.kind.value,status:data.get('status')
+      });
+      await show();
+      feedback('Fleet item saved.');
+    });
+  }
+  for(const form of root.querySelectorAll('[data-assignment]')){
+    bindForm(form,async data=>{
+      await api.call('assignMovingCrew',{
+        id:form.dataset.assignment,expectedVersion:Number(form.dataset.version),
+        moverIds:data.getAll('mover'),vehicleId:data.get('vehicle'),equipmentIds:data.getAll('equipment')
+      });
+      await show();
+      feedback('Crew and fleet assignment saved.');
+    });
+  }
   for(const form of root.querySelectorAll('[data-section]')){
     const section=form.dataset.section;
     const selected=form.elements.selected;

@@ -22,7 +22,15 @@ before(async()=>{
       setDoc(doc(db,'movingRequests/first'),{customerId:'customer-a',createdAt:Timestamp.now()}),
       setDoc(doc(db,'movingRequests/first/stops/0'),{address:'Private stop',position:0}),
       setDoc(doc(db,'marketOrders/first'),{customerId:'customer-a',storeId:'merchant-a',createdAt:Timestamp.now()}),
-      setDoc(doc(db,'payments/trip_one'),{customerId:'customer-a',totalCents:1900})
+      setDoc(doc(db,'payments/trip_one'),{customerId:'customer-a',totalCents:1900}),
+      setDoc(doc(db,'drivers/mover-a'),{active:true}),
+      setDoc(doc(db,'drivers/mover-b'),{active:true}),
+      setDoc(doc(db,'drivers/mover-disabled'),{active:false}),
+      setDoc(doc(db,'drivers/mover-a/movingJobs/first'),{status:'confirmed',movingDay:'2085-07-20',pickup:'Private pickup'}),
+      setDoc(doc(db,'drivers/mover-disabled/movingJobs/first'),{status:'confirmed'}),
+      setDoc(doc(db,'movingFleet/truck'),{kind:'vehicle',status:'available'}),
+      setDoc(doc(db,'movingAssignments/first'),{moverIds:['mover-a']}),
+      setDoc(doc(db,'movingResourceDays/2085-07-20__asset__truck'),{moveId:'first'})
     ]);
   });
 });
@@ -75,4 +83,25 @@ test('booking requires a verified sign-in or an existing trusted provider',async
   await assertSucceeds(setDoc(doc(phone,'trips/phone-booking'),{...trip,createdAt:serverTimestamp()}));
   await assertSucceeds(getDoc(doc(phone,'customers/customer-a')));
   await assertSucceeds(getDoc(doc(user('merchant-a'),'marketOrders/first')));
+});
+
+
+test('moving job details are limited to the assigned active mover and dispatch controls are read-only to clients',async()=>{
+  const mover=user('mover-a');
+  const dispatcher=user('staff',{dispatcher:true});
+  const job='drivers/mover-a/movingJobs/first';
+  await assertSucceeds(getDoc(doc(mover,job)));
+  await assertSucceeds(getDocs(query(collection(mover,'drivers/mover-a/movingJobs'),
+    where('status','in',['confirmed','in_progress']),orderBy('movingDay'),limit(25))));
+  await assertFails(getDocs(collection(mover,'drivers/mover-a/movingJobs')));
+  await assertFails(getDoc(doc(user('mover-b'),job)));
+  await assertFails(getDoc(doc(user('mover-disabled'),'drivers/mover-disabled/movingJobs/first')));
+  await assertFails(getDoc(doc(mover,'movingRequests/first')));
+  await assertFails(setDoc(doc(mover,job),{status:'completed'}));
+  await assertSucceeds(getDoc(doc(dispatcher,'movingFleet/truck')));
+  await assertSucceeds(getDoc(doc(dispatcher,'movingAssignments/first')));
+  await assertFails(getDoc(doc(dispatcher,'movingResourceDays/2085-07-20__asset__truck')));
+  await assertFails(setDoc(doc(dispatcher,'movingFleet/truck'),{status:'inactive'}));
+  await assertFails(getDoc(doc(user('customer-a'),'movingAssignments/first')));
+  await assertFails(getDoc(doc(mover,'movingFleet/truck')));
 });

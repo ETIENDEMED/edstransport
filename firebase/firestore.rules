@@ -70,6 +70,10 @@ service cloud.firestore {
     match /drivers/{uid} {
       allow get: if owner(uid) || dispatcher();
       allow list: if dispatcher() && request.query.limit <= 50;
+      match /movingJobs/{id} {
+        allow get: if owner(uid) && activeDriver();
+        allow list: if owner(uid) && activeDriver() && request.query.limit <= 25;
+      }
       match /offers/{offer} {
         allow get: if owner(uid) && activeDriver();
         allow list: if owner(uid) && activeDriver() && request.query.limit <= 25;
@@ -128,6 +132,14 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['name','createdAt'])
           && text(request.resource.data.name,120) && request.resource.data.createdAt == request.time;
       }
+    }
+    match /movingFleet/{id} {
+      allow get: if dispatcher();
+      allow list: if dispatcher() && request.query.limit <= 50;
+    }
+    match /movingAssignments/{id} {
+      allow get: if dispatcher();
+      allow list: if dispatcher() && request.query.limit <= 25;
     }
     match /movingSettings/{id} {
       allow get: if id == 'catalog';

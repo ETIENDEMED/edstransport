@@ -1,6 +1,22 @@
 {
   "indexes": [
     {
+      "collectionGroup": "movingJobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "movingDay", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "movingJobs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "updatedAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "movingRequests",
       "queryScope": "COLLECTION",
       "fields": [

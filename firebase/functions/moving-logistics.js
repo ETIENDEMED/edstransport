@@ -1,6 +1,7 @@
 const {FieldValue} = require('firebase-admin/firestore');
 const {onCall,HttpsError} = require('firebase-functions/v2/https');
 const {requireCustomerAccess} = require('./customer-access');
+const {assignmentRef,updateAssignment} = require('./moving-dispatch');
 const defaults = require('./moving-catalog.json');
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -113,7 +114,7 @@ function movingLogistics(db,region){
       if(!auth) fail('unauthenticated','Sign in to continue.');
       if(type==='staff'){
         if(!staff(auth)) fail('permission-denied','Dispatch access is required.');
-      } else if(type!=='staff-or-customer'||!staff(auth)) requireCustomerAccess(auth);
+      } else if(type==='customer') requireCustomerAccess(auth);
       return handler(auth,request.data||{});
     });
   }
@@ -173,13 +174,27 @@ function movingLogistics(db,region){
     const doc=db.doc('movingRequests/'+data.id.toLowerCase());
     return db.runTransaction(async tx=>{
       const value=(await tx.get(doc)).data();
-      if(!value||(value.customerId!==auth.uid&&!staff(auth))) fail('permission-denied','This request is unavailable.');
+      if(!value) fail('permission-denied','This request is unavailable.');
       const target=data.status;
+      const dispatch=staff(auth);
+      const assignment=(await tx.get(assignmentRef(db,doc.id))).data();
+      const mover=!dispatch && ['in_progress','completed'].includes(target) && assignment?.moverIds.includes(auth.uid);
+      if(mover){
+        const driver=await tx.get(db.doc('drivers/'+auth.uid));
+        if(driver.get('active')!==true) fail('permission-denied','An approved driver account is required.');
+        if(value.status==='confirmed'&&target==='in_progress'&&value.movingDay!==dayFormat.format(new Date())){
+          fail('failed-precondition','Ask dispatch to start this move outside its scheduled day.');
+        }
+      } else if(!dispatch){
+        if(value.customerId!==auth.uid) fail('permission-denied','This request is unavailable.');
+        requireCustomerAccess(auth);
+      }
       if(typeof target!=='string'||!Object.hasOwn(transitions,target)) fail('invalid-argument','Choose a valid status.');
-      if(value.status===target&&(staff(auth)||target==='cancelled')) return {status:target};
-      if(!staff(auth)&&(target!=='cancelled'||!editable.has(value.status))) fail('permission-denied','Contact ED’S to change this booking.');
+      if(value.status===target&&(dispatch||mover||target==='cancelled')) return {status:target};
+      if(!dispatch&&!mover&&(target!=='cancelled'||!editable.has(value.status))) fail('permission-denied','Contact ED’S to change this booking.');
       if(!transitions[value.status]?.includes(target)) fail('failed-precondition','This status change is unavailable.');
       const timestamp=FieldValue.serverTimestamp();
+      await updateAssignment(tx,db,doc.id,assignment,target,value);
       if(target==='quoted'){
         const cents=data.quoteCents;
         if(!Number.isInteger(cents)||cents<0||cents>100000000) fail('invalid-argument','Enter a valid quote amount.');
@@ -187,10 +202,10 @@ function movingLogistics(db,region){
       }
       if(target==='pending_quote') tx.set(doc.collection('quotes').doc('request'),{status:'pending',requestedAt:timestamp});
       tx.update(doc,{status:target,updatedAt:timestamp,revision:(value.revision??0)+1});
-      tx.create(doc.collection('history').doc(),{status:target,actor:staff(auth)?'dispatch':'customer',createdAt:timestamp});
+      tx.create(doc.collection('history').doc(),{status:target,actor:dispatch?'dispatch':mover?'mover':'customer',createdAt:timestamp});
       return {status:target};
     });
-  },'staff-or-customer');
+  },'signed-in');
 
   const requestMovingSupport=call(async (auth,data)=>{
     if(typeof data.id!=='string'||!uuid.test(data.id)||typeof data.supportId!=='string'||!uuid.test(data.supportId)) {

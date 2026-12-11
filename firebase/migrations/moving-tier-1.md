@@ -30,3 +30,12 @@ Firestore uses document references carried in paths and the existing customer UI
 ## Rollback
 
 Redeploy the preceding web and Flutter revisions first. Revert the added Firestore and Storage rules and disable the four Tier 1 callables if needed. Keep the original `requestMove` endpoint, `movingRequests` rules and index. Preserve catalog, moving requests, drafts and supporting documents in place. No data deletion or backfill is needed to roll back.
+
+## Moving dispatch follow-up
+
+Deploy the updated `updateMovingBooking` callable, the new `saveMovingAsset` and `assignMovingCrew` callables, and the updated Firestore rules and indexes before shipping the staff build. These additions require no customer data migration. Keep the mover portal under `/driver/moving/` on the staff host. The customer-only build omits it.
+
+- A driver administrator manages individual vehicles and equipment in Moving Operations. Dispatch can assign up to six approved driver accounts, one vehicle when needed, and up to twelve equipment units to a confirmed move.
+- An assignment reserves each selected resource for the moving date in Alberta. Completion and cancellation release those reservations. Assignments can be changed before a move starts. Starting a move also checks for an active ride or move before marking crew and equipment busy.
+- Assigned movers see operational details and can start the move on its scheduled day and mark it complete. Dispatch can handle exceptions. The portal removes addresses, stops, and instructions from its job history when a move closes. Customer records remain accessible only under their existing permissions.
+- Smoke-test the staff build with an administrator, a dispatcher, an assigned approved driver, and another approved driver. Verify assignment conflicts, status updates and the independent customer history before enabling live operations.
