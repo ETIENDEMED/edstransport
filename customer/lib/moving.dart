@@ -17,6 +17,7 @@ final _functions = FirebaseFunctions.instanceFor(
   region: 'northamerica-northeast1',
 );
 const _uuid = Uuid();
+String _cad(int cents) => 'CA\$${(cents / 100).toStringAsFixed(2)}';
 const _steps = [
   'Moving service',
   'Addresses and stops',
@@ -358,6 +359,32 @@ class _MoveDetails extends StatelessWidget {
     }
   }
 
+  Future<void> openMovingPayment(BuildContext context) async {
+    const website = String.fromEnvironment(
+      'ED_PAYMENT_ORIGIN',
+      defaultValue: 'https://eds-transport-alberta.seasonalkrill3.chatgpt.site',
+    );
+    final origin = Uri.tryParse(website);
+    if (origin?.scheme == 'https' && origin!.host.isNotEmpty) {
+      final checkout = origin.replace(
+        path: '/pay/',
+        queryParameters: {'kind': 'moving', 'ref': ref.id},
+      );
+      try {
+        if (await launchUrl(checkout, mode: LaunchMode.externalApplication)) {
+          return;
+        }
+      } catch (_) {
+        // Retain the request when the device cannot open a browser.
+      }
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open moving checkout.')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Moving request')),
@@ -397,10 +424,37 @@ class _MoveDetails extends StatelessWidget {
             StreamBuilder(
               stream: ref.collection('quotes').doc('request').snapshots(),
               builder: (context, value) {
-                final amount = value.data?.data()?['amountCents'];
-                return amount is int
-                    ? Text('Quote CA\$${(amount / 100).toStringAsFixed(2)}')
-                    : const SizedBox.shrink();
+                final quote = value.data?.data();
+                final amount = quote?['amountCents'];
+                final total = quote?['totalCents'];
+                final estimate = (move['estimate'] as Map?)?['totalCents'];
+                final checkout =
+                    quote?['version'] is int &&
+                    amount is int &&
+                    amount > 0 &&
+                    [
+                      'confirmed',
+                      'in_progress',
+                      'completed',
+                    ].contains(move['status']);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (total is int)
+                      Text('Quoted total ${_cad(total)} including tax')
+                    else if (amount is int)
+                      Text('Quote ${_cad(amount)}')
+                    else if (estimate is int)
+                      Text('Estimated total ${_cad(estimate)} including GST'),
+                    if (checkout)
+                      TextButton(
+                        onPressed: () => openMovingPayment(context),
+                        child: const Text(
+                          'Review agreement and payment on the web',
+                        ),
+                      ),
+                  ],
+                );
               },
             ),
             Wrap(
@@ -528,7 +582,27 @@ class _MoveWizardState extends State<MoveWizard> {
   };
   bool busy = false;
   String? reference;
+  int? estimate;
   String status = '';
+  late Future<String> availability = checkDate(data['movingDay'] as String?);
+
+  Future<String> checkDate(String? day) async {
+    if (day == null || day.isEmpty) return '';
+    try {
+      final result = await _functions
+          .httpsCallable('checkMovingDay')
+          .call<MoveData>({'day': day});
+      return switch (result.data['status']) {
+        'available' =>
+          'There is room on this date. ED’S will confirm your booking.',
+        'full' =>
+          'This date is full. Choose another date or ask ED’S about options.',
+        _ => 'Availability on this date is reviewed by dispatch.',
+      };
+    } on FirebaseException {
+      return 'Availability will be checked by dispatch.';
+    }
+  }
 
   bool get currentUser =>
       FirebaseAuth.instance.currentUser?.uid == widget.user.uid;
@@ -655,9 +729,11 @@ class _MoveWizardState extends State<MoveWizard> {
           : today,
     );
     if (date != null && mounted) {
-      setState(
-        () => data['movingDay'] = date.toIso8601String().substring(0, 10),
-      );
+      final day = date.toIso8601String().substring(0, 10);
+      setState(() {
+        data['movingDay'] = day;
+        availability = checkDate(day);
+      });
     }
   }
 
@@ -717,6 +793,11 @@ class _MoveWizardState extends State<MoveWizard> {
             title: Text(data['movingDay']?.toString() ?? 'Choose moving day'),
             trailing: const Icon(Icons.calendar_today),
             onTap: chooseDate,
+          ),
+          FutureBuilder(
+            future: availability,
+            builder: (context, value) =>
+                Text(value.data ?? 'Checking availability…'),
           ),
           choice('preferredTime', 'Preferred time in Alberta', [
             'Flexible',
@@ -886,7 +967,12 @@ class _MoveWizardState extends State<MoveWizard> {
       } on FirebaseException {
         /* The submitted request remains available. */
       }
-      if (mounted) setState(() => reference = response.data['id'] as String);
+      if (mounted) {
+        setState(() {
+          reference = response.data['id'] as String;
+          estimate = (response.data['estimate'] as Map?)?['totalCents'] as int?;
+        });
+      }
     } on FirebaseFunctionsException catch (error) {
       if (mounted) {
         setState(
@@ -929,7 +1015,11 @@ class _MoveWizardState extends State<MoveWizard> {
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
               Text('Reference $reference'),
-              const Text('ED’S will contact you about availability and price.'),
+              if (estimate case final total?)
+                Text('Estimated total ${_cad(total)} including GST'),
+              const Text(
+                'ED’S will contact you with the final price and booking confirmation.',
+              ),
               const SizedBox(height: 12),
               FilledButton(
                 onPressed: () => Navigator.pop(context),

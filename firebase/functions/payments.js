@@ -1,4 +1,5 @@
 const {requireCustomerAccess}=require('./customer-access');
+const {movingBalance}=require('./moving-commerce');
 const Stripe=require('stripe');
 const {createHash}=require('node:crypto');
 const {zones,normalizePostal,zoneFor,routeFare}=require('./ride-fares');
@@ -74,11 +75,12 @@ function payments(db,region){
     return handler(request.data||{},request.auth);
   });
   function source(kind,ref){
-    if(!['trip','order'].includes(kind)||!validId(ref)) fail('invalid-argument','Enter a valid booking or order reference.');
-    return db.collection(kind==='trip'?'trips':'marketOrders').doc(ref);
+    const collections={trip:'trips',order:'marketOrders',moving:'movingRequests'};
+    if(!Object.hasOwn(collections,kind)||!validId(ref)) fail('invalid-argument','Enter a valid booking or order reference.');
+    return db.collection(collections[kind]).doc(kind==='moving'?ref.toLowerCase():ref);
   }
   function stateFor(kind,record){
-    return kind==='trip'?record.status:(record.mode==='pickup'?record.status:record.deliveryStatus||record.status);
+    return kind==='order'&&record.mode!=='pickup'?record.deliveryStatus||record.status:record.status;
   }
   function collectible(kind,record){
     if(['rejected','cancelled'].includes(stateFor(kind,record))) fail('failed-precondition','This booking was cancelled or declined.');
@@ -87,12 +89,12 @@ function payments(db,region){
     return trip.category==='ride'?'transportation':trip.service==='Grocery delivery'?'grocery':'parcel';
   }
   async function getOrCreate(kind,ref,auth,quote){
-    const origin=source(kind,ref), payment=records.doc(attach(kind,ref));
+    const origin=source(kind,ref), payment=records.doc(attach(kind,origin.id));
     return db.runTransaction(async tx=>{
       const [objectDoc,paymentDoc,settingsDoc]=await tx.getAll(origin,payment,config);
       const object=objectDoc.data(), prior=paymentDoc.data();
       if(!object||(quote?!finance(auth):object.customerId!==auth.uid)) fail('permission-denied','This payment is unavailable.');
-      if(prior&&!quote){
+      if(prior&&!quote&&!(kind==='moving'&&prior.status==='quoted')){
         if(kind!=='trip'||prior.status!=='quoted') return {id:payment.id,...prior};
         collectible(kind,object);
         const taxCents=albertaTripGst(prior.baseCents);
@@ -106,7 +108,7 @@ function payments(db,region){
       if(prior&&prior.status!=='quoted') fail('failed-precondition','The quote is locked after payment starts.');
       const settings=settingsDoc.data();
       if(!settings) fail('failed-precondition','ED’S has not configured commissions or payment methods yet.');
-      let group,baseCents,taxCents,driverBase,merchantBase,merchantId=null,fare=null;
+      let group,baseCents,taxCents,driverBase,merchantBase,merchantId=null,fare=null,movingQuoteVersion=null;
       if(kind==='trip'){
         if(object.marketOrderId) fail('failed-precondition','Pay for this delivery from the marketplace order.');
         group=tripGroup(object);
@@ -138,6 +140,10 @@ function payments(db,region){
           baseCents=cents(quote.baseCents);taxCents=albertaTripGst(baseCents);
         }
         driverBase=baseCents;merchantBase=0;
+      }else if(kind==='moving'){
+        const final=await movingBalance(tx,origin,object);
+        group='moving';baseCents=final.amountCents;taxCents=final.taxCents;
+        movingQuoteVersion=final.version;driverBase=0;merchantBase=0;
       }else{
         merchantId=object.storeId;
         const store=(await tx.get(db.collection('marketStores').doc(merchantId))).data();
@@ -147,13 +153,13 @@ function payments(db,region){
       }
       if(baseCents<=0) fail('failed-precondition','Payment amount is unavailable.');
       const methodList=Array.isArray(settings.methods)?settings.methods.filter(approvedMethod):[];
-      const rate=settings.commissions?.[group];
+      const rate=kind==='moving'?0:settings.commissions?.[group];
       if(!Number.isSafeInteger(rate)) fail('failed-precondition','ED’S must configure this commission first.');
       const commissionCents=Math.round((kind==='order'?merchantBase:baseCents)*rate/10000);
-      const data={kind,ref,customerId:object.customerId,group,status:'quoted',currency:'cad',baseCents,taxCents,tipCents:0,
+      const data={kind,ref:origin.id,customerId:object.customerId,group,status:'quoted',currency:'cad',baseCents,taxCents,tipCents:0,
         totalCents:baseCents+taxCents,commissionCents,commissionRateBps:rate,merchantId,driverBase,merchantBase,
-        fulfillment:kind==='trip'?(object.category==='ride'?'ride':'delivery'):object.mode,
-        methods:methodList,paymentNotes:settings.paymentNotes||{},...(fare?{fare}:{}),createdAt:prior?.createdAt||stamp(),updatedAt:stamp()};
+        fulfillment:kind==='order'?object.mode:kind==='moving'?'moving':object.category==='ride'?'ride':'delivery',
+        methods:methodList,paymentNotes:settings.paymentNotes||{},...(fare?{fare}:{}),...(movingQuoteVersion?{movingQuoteVersion}:{}),createdAt:prior?.createdAt||stamp(),updatedAt:stamp()};
       tx.set(payment,data);
       return {id:payment.id,...data};
     });
@@ -221,11 +227,15 @@ function payments(db,region){
       if(payment.kind==='trip'&&payment.taxCents!==albertaTripGst(payment.baseCents)){
         fail('failed-precondition','GST has been updated. Select Find payment to review your new total before continuing.');
       }
+      if(payment.kind==='moving'){
+        const quote=await movingBalance(tx,source('moving',payment.ref),object);
+        if(quote.version!==payment.movingQuoteVersion) fail('failed-precondition','Open your latest moving quote before continuing.');
+      }
       const currentSettings=(await tx.get(config)).data();
       if(!payment.methods.includes(data.method)||!currentSettings?.methods.includes(data.method)||!approvedMethod(data.method)){
         fail('failed-precondition','This payment method is unavailable.');
       }
-      const tipCents=cents(data.tipCents,50000);
+      const tipCents=payment.kind==='moving'?0:cents(data.tipCents,50000);
       const daily=db.collection('paymentVelocity').doc(auth.uid+'_'+new Date().toISOString().slice(0,10));
       const attempts=(await tx.get(daily)).data()?.attempts||0;
       if(attempts>=20) fail('resource-exhausted','Too many payment attempts. Contact ED’S for help.');
@@ -253,7 +263,7 @@ function payments(db,region){
       const session=await stripe().checkout.sessions.create({
         mode:'payment',payment_method_types:['card'],client_reference_id:payment.id,metadata:{edPaymentId:payment.id},
         payment_intent_data:{metadata:{edPaymentId:payment.id}},
-        line_items:[{quantity:1,price_data:{currency:'cad',unit_amount:payment.totalCents,product_data:{name:'ED’S '+(payment.kind==='trip'?'booking':'order')+' '+payment.ref}}}],
+        line_items:[{quantity:1,price_data:{currency:'cad',unit_amount:payment.totalCents,product_data:{name:'ED’S '+(payment.kind==='moving'?'moving booking':payment.kind==='trip'?'booking':'order')+' '+payment.ref}}}],
         success_url:link(payment,'stripe'),cancel_url:link(payment,'cancel')
       },{idempotencyKey:shortKey('stripe-checkout',payment.id)});
       providerId=session.id;url=session.url;
@@ -295,6 +305,37 @@ function payments(db,region){
     await settle(data.id,payment.method,payment.providerId,note,payment.totalCents,'cad',{verifiedBy:auth.uid});
     return {status:'paid'};
   },{admin:true});
+
+  const voidEdMovingPayment=call(async(data,auth)=>{
+    const reason=clip(data.reason,250);
+    if(!validId(data.id)||!reason||data.unpaid!==true) fail('invalid-argument','Confirm no funds were received and enter a reconciliation note.');
+    const ref=records.doc(data.id);
+    const prior=(await ref.get()).data();
+    if(prior?.kind!=='moving') fail('failed-precondition','Choose a moving payment.');
+    if(prior.status==='void') return {status:'void'};
+    if(!['awaiting_collection','checkout'].includes(prior.status)) fail('failed-precondition','Review the payment or refund before voiding.');
+    if(prior.status==='checkout'){
+      if(!prior.providerId) fail('failed-precondition','Reconcile the existing checkout with the provider first.');
+      if(prior.method==='stripe'){
+        const sessions=stripe().checkout.sessions;
+        let session=await sessions.retrieve(prior.providerId);
+        if(session.status==='open'&&session.payment_status==='unpaid') session=await sessions.expire(prior.providerId);
+        if(session.status!=='expired'||session.payment_status!=='unpaid') fail('failed-precondition','Stripe must confirm this checkout is expired and unpaid.');
+      }else if(prior.method==='paypal'){
+        const order=await paypal('/v2/checkout/orders/'+encodeURIComponent(prior.providerId));
+        if(order.status!=='VOIDED') fail('failed-precondition','PayPal must confirm the order is voided before this payment can be closed.');
+      }else fail('failed-precondition','Reconcile this checkout with the provider first.');
+    }
+    return db.runTransaction(async tx=>{
+      const latest=(await tx.get(ref)).data();
+      if(latest?.status==='void') return {status:'void'};
+      if(latest?.status!==prior.status||latest.method!==prior.method||latest.providerId!==prior.providerId){
+        fail('failed-precondition','The payment changed during reconciliation. Refresh the latest status.');
+      }
+      tx.update(ref,{status:'void',voidReason:reason,voidedBy:auth.uid,voidedAt:stamp(),updatedAt:stamp()});
+      return {status:'void'};
+    });
+  },{admin:true,secrets:providers});
 
   const issueEdBusinessInvoice=call(async(data,auth)=>{
     const number=clip(data.number,60), dueDate=clip(data.dueDate,10);
@@ -395,6 +436,7 @@ function payments(db,region){
       const [record,...prior]=await tx.getAll(ref,...findAllocations(ref.id));
       const payment=record.data();
       if(!payment||payment.status!=='paid'||payment.reviewRequired) fail('failed-precondition','Clear payment and fraud review before releasing earnings.');
+      if(payment.kind==='moving') fail('failed-precondition','Moving crew payouts are handled outside ride and merchant allocations.');
       if(prior.some(doc=>doc.exists)) return;
       const object=(await tx.get(source(payment.kind,payment.ref))).data();
       if(!object||stateFor(payment.kind,object)!=='completed') fail('failed-precondition','Mark the ride or order completed first.');
@@ -540,6 +582,6 @@ function payments(db,region){
     return Object.fromEntries(sums);
   },{admin:true});
   return {quoteEdFare,getEdPayment,setEdPaymentSettings,setEdRideFares,inspectEdRideRoute,beginEdPayment,confirmEdOffline,issueEdBusinessInvoice,captureEdPayPal,stripeEdWebhook,paypalEdWebhook,
-    createEdAllocations,clearEdRiskReview,refundEdPayment,linkEdPayoutAccount,sendEdPayout,weeklyEdPayouts,edPaymentTotals};
+    createEdAllocations,clearEdRiskReview,refundEdPayment,voidEdMovingPayment,linkEdPayoutAccount,sendEdPayout,weeklyEdPayouts,edPaymentTotals};
 }
 module.exports={payments};

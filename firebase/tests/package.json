@@ -8,6 +8,7 @@
     "test:moving": "node --test moving-requests.test.cjs",
     "test:moving:integration": "node --test moving-tier-1.test.cjs",
     "test:moving:dispatch": "node --test moving-dispatch.test.cjs",
+    "test:moving:commerce": "node --test moving-commerce.test.cjs",
     "test:moving:web": "node --test moving-web.test.cjs"
   },
   "devDependencies": {

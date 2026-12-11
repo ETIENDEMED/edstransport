@@ -14,6 +14,7 @@ Object.assign(exports, require("./payments").payments(db, region));
 exports.requestMove = require('./moving-requests').movingRequests(db,region);
 Object.assign(exports, require('./moving-logistics').movingLogistics(db,region));
 Object.assign(exports, require('./moving-dispatch').movingDispatch(db,region));
+Object.assign(exports, require('./moving-commerce').movingCommerce(db,region));
 
 const {sendBookingAlerts} = require('./booking-alerts');
 const bookingAlertSettings = defineSecret('EDS_BOOKING_ALERTS');

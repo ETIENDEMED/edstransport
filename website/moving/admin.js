@@ -1,3 +1,4 @@
+import {mountCommerce} from '../admin/moving/commerce.js';
 import {movingApi,loadCatalog,escapeHtml as e,validId} from './api.js';
 import {moveStatus} from './dashboard.js';
 import {icons} from './content.js';
@@ -84,10 +85,12 @@ function moveCard(doc,assignment,drivers,fleet){
     <p>${e(data.movingDay)} · ${e(data.preferredTime||'Time pending')} · ${e(moveStatus[data.status]||data.status)}</p>
     <p>${e(data.pickup)} to ${e(data.destination)}</p><p>${e(data.pickupDetails)}</p>
     <p>${e(data.contactName)} ${e(data.contact)}</p><p>Reference ${e(doc.id)}</p>
+    ${data.estimate?`<p>Automated estimate CA$${e((data.estimate.totalCents/100).toFixed(2))} including GST</p>`:''}
     <details data-info="${e(doc.id)}"><summary>Access, stops and support</summary><div></div></details>
     ${data.status==='confirmed'?assignmentEditor(doc.id,assignment,drivers,fleet):''}
     ${options.length?`<form data-update="${e(doc.id)}"><label>Next status<select name="status">${options.map(status=>`<option value="${status}">${moveStatus[status]}</option>`).join('')}</select></label>
-    <label>Quote in CAD<input name="amount" type="number" min="0" max="1000000" step="0.01"></label>
+    ${options.includes('quoted')?`<label>Quote subtotal in CAD<input name="amount" type="number" min="0" max="1000000" step="0.01"></label>
+    <label>Tax rate (%)<input name="tax" type="number" min="0" max="20" step="0.01" value="5"></label>`:''}
     <button class="btn blue" type="submit">Update status</button></form>`:''}
     <form data-document="${e(doc.id)}"><label>Share a PDF or image<input name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" required></label><button class="btn moving-secondary" type="submit">Upload document</button></form></article>`;
 }
@@ -127,8 +130,14 @@ async function show(){
   const assigned=new Map(assignments?.docs.map(doc=>[doc.id,doc.data()]));
   root.innerHTML=`<div class="moving-admin"><p role="status"></p>
     <h2>Recent moving requests</h2>${records.size?records.docs.map(doc=>moveCard(doc,assigned.get(doc.id),drivers,fleet)).join(''):'<p>No moving requests.</p>'}
-    ${claims.driverAdmin?`<h2>Fleet and equipment</h2>${fleetEditor()}${fleet.map(fleetEditor).join('')}
+    ${claims.driverAdmin?`<div id="moving-commerce-admin"></div><h2>Fleet and equipment</h2>${fleetEditor()}${fleet.map(fleetEditor).join('')}
       <h2>Moving catalog</h2>${Object.entries(catalogSections).map(([key])=>catalogEditor(key,catalog[key]||[])).join('')}`:''}</div>`;
+  if(claims.driverAdmin){
+    const commerce=root.querySelector('#moving-commerce-admin');
+    mountCommerce(commerce,api,catalog,bindForm,feedback,enabled).catch(()=>{
+      if(enabled()&&commerce.isConnected) commerce.textContent='Couldn’t load moving prices, capacity and agreements.';
+    });
+  }
   for(const form of root.querySelectorAll('[data-fleet]')){
     bindForm(form,async data=>{
       await api.call('saveMovingAsset',{
@@ -173,7 +182,7 @@ async function show(){
       const status=data.get('status');
       const amount=data.get('amount');
       if(status==='quoted'&&!amount)throw Error('Enter the quote amount.');
-      await api.call('updateMovingBooking',{id:form.dataset.update,status,...(status==='quoted'?{quoteCents:Math.round(Number(amount)*100)}:{})});
+      await api.call('updateMovingBooking',{id:form.dataset.update,status,...(status==='quoted'?{quoteCents:Math.round(Number(amount)*100),taxBps:Math.round(Number(data.get('tax'))*100)}:{})});
       await show();
       feedback('Moving request updated.');
     });

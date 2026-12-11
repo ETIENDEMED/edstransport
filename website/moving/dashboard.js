@@ -79,12 +79,16 @@ export async function mountMyMoves(root,api,user,isCurrent){
         db.getDocsFromServer(db.query(db.collection(ref,'support'),db.orderBy('createdAt','desc'),db.limit(25)))
       ]);
       if(!isCurrent()||!details.isConnected)return;
-      const v=item.data;
+      const v=item.data, price=quote.data();
+      const checkout=price?.version&&price.amountCents>0&&['confirmed','in_progress','completed'].includes(v.status);
       const listed=(docs,render,empty)=>docs.length?`<ul>${docs.map(render).join('')}</ul>`:`<p>${empty}</p>`;
       out.innerHTML=`<p>${e(v.preferredTime||'Time to be confirmed')} · ${e(v.propertySize||'')}</p>
         <p>${e(v.pickupDetails||'')}</p>${v.instructions?`<p>${e(v.instructions)}</p>`:''}
         ${stops.size?'<h4>Additional stops</h4>'+listed(stops.docs,s=>`<li>${e(s.data().address)} ${e(s.data().notes)}</li>`,''):''}
-        ${Number.isInteger(quote.data()?.amountCents)?`<p>Quote ${e(money(quote.data().amountCents))}</p>`:''}
+        ${Number.isInteger(price?.totalCents)?`<p>Quoted total ${e(money(price.totalCents))} including ${e(money(price.taxCents))} tax.</p>`:
+          Number.isInteger(price?.amountCents)?`<p>Quote ${e(money(price.amountCents))}</p>`:
+          Number.isInteger(v.estimate?.totalCents)?`<p>Estimated total ${e(money(v.estimate.totalCents))} including GST. ED’S will send the final price.</p>`:''}
+        ${checkout?cardLink('/pay/?kind=moving&ref='+encodeURIComponent(id),'Review agreement and payment'):''}
         <h4>Status history</h4>${listed(history.docs,s=>`<li>${e(moveStatus[s.data().status]||s.data().status)} · ${e(formatDate(s.data().createdAt))}</li>`,'No additional updates yet.')}
         <h4>Moving documents</h4>${listed(documents.docs,s=>`<li><button type="button" class="btn moving-secondary" data-download="${e(s.id)}">${e(s.data().name)}</button></li>`,'No moving documents yet.')}
         <h4>Customer support</h4>${listed(support.docs,s=>`<li>${e(s.data().message)} · ${e(s.data().status)}</li>`,'No support requests yet.')}

@@ -2,12 +2,12 @@ const {FieldValue} = require('firebase-admin/firestore');
 const {onCall,HttpsError} = require('firebase-functions/v2/https');
 const {requireCustomerAccess} = require('./customer-access');
 const {assignmentRef,updateAssignment} = require('./moving-dispatch');
+const {makeMovingEstimate,ratesRef,quoteTotals,updateCapacity,propertySizes} = require('./moving-commerce');
 const defaults = require('./moving-catalog.json');
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const slug=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const dayFormat=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Edmonton',dateStyle:'short'});
-const sizes=['Single item','Studio apartment','One-bedroom property','Two-bedroom property','Three-bedroom property','Four-bedroom property','Five-bedroom or larger property','Commercial property','Custom move'];
 const transitions={
   requested:['pending_quote','cancelled'],pending_quote:['quoted','cancelled'],
   quoted:['confirmed','pending_quote','cancelled'],confirmed:['in_progress','cancelled'],
@@ -52,7 +52,7 @@ function normalizeRequest(data,catalog){
   if(!service) fail('failed-precondition','This moving service is unavailable. Choose another service.');
   const movingDay=day(data.movingDay);
   const preferredTime=controlled(data,'preferredTime',['Flexible','Morning','Afternoon','Evening'],'a preferred time');
-  const propertySize=controlled(data,'propertySize',sizes,'a property size');
+  const propertySize=controlled(data,'propertySize',propertySizes,'a property size');
   const propertyType=controlled(data,'propertyType',['House','Apartment or condo','Office or commercial space','Storage unit','Other'],'a property type');
   const access=data.access||{};
   const stops=data.stops??[];
@@ -142,12 +142,13 @@ function movingLogistics(db,region){
     const [catalogSnap]=await db.getAll(catalogue(db));
     const fields=normalizeRequest(data,catalogSnap.data()||defaults);
     const {stops,...booking}=fields;
+    const estimate=makeMovingEstimate(fields,(await ratesRef(db,booking.serviceId).get()).data());
     const fingerprint=require('node:crypto').createHash('sha256').update(JSON.stringify(fields)).digest('hex');
     return db.runTransaction(async tx=>{
       const saved=(await tx.get(doc)).data();
       if(saved){
         if(saved.customerId!==auth.uid) fail('permission-denied','This request is unavailable.');
-        if(saved.fingerprint===fingerprint) return {id,status:saved.status};
+        if(saved.fingerprint===fingerprint) return {id,status:saved.status,...(saved.estimate?{estimate:saved.estimate}:{})};
         if(!editable.has(saved.status)||data.revision!==saved.revision) fail('failed-precondition','Refresh this request before making changes.');
       }
       const today=dayFormat.format(new Date());
@@ -158,14 +159,14 @@ function movingLogistics(db,region){
       const status=booking.kind==='quote'?'pending_quote':'requested';
       const revision=(saved?.revision??0)+1;
       const timestamp=FieldValue.serverTimestamp();
-      tx.set(doc,{...booking,customerId:auth.uid,status,revision,fingerprint,createdAt:saved?.createdAt||timestamp,updatedAt:timestamp});
+      tx.set(doc,{...booking,...(estimate?{estimate}:{}),customerId:auth.uid,status,revision,fingerprint,createdAt:saved?.createdAt||timestamp,updatedAt:timestamp});
       const stopsRef=doc.collection('stops');
       for(const [i,stop] of stops.entries()) tx.set(stopsRef.doc(String(i)),{...stop,position:i});
       for(const old of previousStops?.docs||[]) if(Number(old.id)>=stops.length) tx.delete(old.ref);
       if(booking.kind==='quote') tx.set(quoteRef,{status:'pending',requestedAt:timestamp});
       else if(saved?.kind==='quote') tx.delete(quoteRef);
       tx.create(doc.collection('history').doc(),{status,actor:'customer',createdAt:timestamp});
-      return {id,status};
+      return {id,status,...(estimate?{estimate}:{})};
     });
   });
 
@@ -193,15 +194,30 @@ function movingLogistics(db,region){
       if(value.status===target&&(dispatch||mover||target==='cancelled')) return {status:target};
       if(!dispatch&&!mover&&(target!=='cancelled'||!editable.has(value.status))) fail('permission-denied','Contact ED’S to change this booking.');
       if(!transitions[value.status]?.includes(target)) fail('failed-precondition','This status change is unavailable.');
+      if(target==='confirmed'&&value.movingDay<dayFormat.format(new Date())){
+        fail('failed-precondition','Choose a new moving date before confirming this booking.');
+      }
+      if(target==='cancelled'&&value.status==='confirmed'){
+        const payment=(await tx.get(db.doc('payments/moving_'+doc.id))).data();
+        if(payment&&!['quoted','refunded','void'].includes(payment.status)){
+          fail('failed-precondition','Ask Payments to resolve this moving payment before cancelling the booking.');
+        }
+      }
       const timestamp=FieldValue.serverTimestamp();
+      const revision=(value.revision??0)+1;
+      await updateCapacity(tx,db,value,target);
       await updateAssignment(tx,db,doc.id,assignment,target,value);
       if(target==='quoted'){
         const cents=data.quoteCents;
-        if(!Number.isInteger(cents)||cents<0||cents>100000000) fail('invalid-argument','Enter a valid quote amount.');
-        tx.set(doc.collection('quotes').doc('request'),{status:'quoted',amountCents:cents,updatedAt:timestamp}, {merge:true});
+        const taxBps=data.taxBps??500;
+        if(!Number.isInteger(cents)||cents<0||cents>100000000||!Number.isInteger(taxBps)||taxBps<0||taxBps>2000){
+          fail('invalid-argument','Enter a valid quote amount and tax rate.');
+        }
+        tx.set(doc.collection('quotes').doc('request'),{status:'quoted',version:revision,
+          ...quoteTotals(cents,taxBps),taxBps,updatedAt:timestamp});
       }
       if(target==='pending_quote') tx.set(doc.collection('quotes').doc('request'),{status:'pending',requestedAt:timestamp});
-      tx.update(doc,{status:target,updatedAt:timestamp,revision:(value.revision??0)+1});
+      tx.update(doc,{status:target,updatedAt:timestamp,revision});
       tx.create(doc.collection('history').doc(),{status:target,actor:dispatch?'dispatch':mover?'mover':'customer',createdAt:timestamp});
       return {status:target};
     });

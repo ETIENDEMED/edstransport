@@ -49,3 +49,6 @@ export const cardLink=(href,label,secondary=false)=>`<a class="btn ${secondary?'
 export const contactLinks='<a href="tel:+15879885081">(587) 988-5081</a> · <a href="mailto:edwinanu@yahoo.ca">edwinanu@yahoo.ca</a>';
 export const movingDayNow=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Edmonton',dateStyle:'short'}).format(new Date());
 export const validId=id=>typeof id==='string'&&/^[0-9a-f-]{36}$/.test(id);
+
+export const propertySizes=['Single item','Studio apartment','One-bedroom property','Two-bedroom property',
+  'Three-bedroom property','Four-bedroom property','Five-bedroom or larger property','Commercial property','Custom move'];

@@ -31,7 +31,7 @@ const tag=value=>`<span class="tag">${e(value)}</span>`;
 const messages={quoted:'Ready for payment',checkout:'Checkout started',awaiting_collection:'Awaiting confirmation',paid:'Paid',refunding:'Refund pending',refunded:'Refunded',available:'Available for payout',processing:'Processing',payout_failed:'Reconciliation required',void:'Void'};
 const basePay={fare:{routeBaseCents:3000,redDeerPickupCents:200,regionalSurchargeCents:0},id:'trip_ED-1048',kind:'trip',ref:'ED-1048',group:'transportation',status:'quoted',fulfillment:'ride',baseCents:3200,taxCents:160,tipCents:0,totalCents:3360,methods:Object.keys(methodNames),
  paymentNotes:{etransfer:'Sample e-Transfer instructions. No funds will be moved.',cash:'Pay your driver in cash. This is a sample booking.'}};
-const state={ready:preview,owner:false,user:null,locked:false,kind:params.get('kind')==='order'?'order':'trip',ref:params.get('ref')||'',payment:null,settings:null,records:[],allocations:[],totals:{},tab:'overview',notice:'',bad:false};
+const state={ready:preview,owner:false,user:null,locked:false,kind:['order','moving'].includes(params.get('kind'))?params.get('kind'):'trip',ref:params.get('ref')||'',payment:null,agreement:null,settings:null,records:[],allocations:[],totals:{},tab:'overview',notice:'',bad:false};
 let api,stops=[];
 const label=admin?'Payments Admin':'Pay ED’S';
 function heading(){
@@ -45,20 +45,30 @@ function summary(p){
    ['Route base fare',p.fare.routeBaseCents],
    ...(p.fare.redDeerPickupCents?[['Red Deer pickup fee',p.fare.redDeerPickupCents]]:[]),
    ...(p.fare.regionalSurchargeCents?[['Regional ride surcharge',p.fare.regionalSurchargeCents]]:[])
- ]:[['Fare or order',p.baseCents]]),[p.kind==='trip'&&p.taxCents===Math.round(p.baseCents/20)?'GST (5%)':'Tax',p.taxCents],['Tip',p.tipCents],['Total CAD',p.totalCents]].map(([name,value])=>`<div class="finance-row"><span>${name}</span><span>${dollars(value)}</span></div>`).join('')}</div>`;
+ ]:[[p.kind==='moving'?'Moving subtotal':'Fare or order',p.baseCents]]),[p.kind==='trip'&&p.taxCents===Math.round(p.baseCents/20)?'GST (5%)':'Tax',p.taxCents],...(p.kind==='moving'?[]:[['Tip',p.tipCents]]),['Total CAD',p.totalCents]].map(([name,value])=>`<div class="finance-row"><span>${name}</span><span>${dollars(value)}</span></div>`).join('')}</div>`;
 }
 function checkout(){
  const p=state.payment;
- const intro=`<div class="finance-intro"><div class="eyebrow">ED’S Transport &amp; Delivery</div><h1>Pay for your ride or order</h1><p>Enter a booking or order reference to view the amount and choose how to pay.</p></div>`;
- const find=panel('Find your payment',`<form class="ops-form ops-stack" data-form="find"><label>Reference type<select name="kind"><option value="trip" ${state.kind==='trip'?'selected':''}>Ride or delivery booking</option><option value="order" ${state.kind==='order'?'selected':''}>Marketplace order</option></select></label>
+ const intro=`<div class="finance-intro"><div class="eyebrow">ED’S Transport &amp; Delivery</div><h1>Pay for your booking</h1><p>Enter a ride, move or order reference to view the amount and choose how to pay.</p></div>`;
+ const find=panel('Find your payment',`<form class="ops-form ops-stack" data-form="find"><label>Reference type<select name="kind"><option value="trip" ${state.kind==='trip'?'selected':''}>Ride or delivery booking</option><option value="order" ${state.kind==='order'?'selected':''}>Marketplace order</option><option value="moving" ${state.kind==='moving'?'selected':''}>Moving booking</option></select></label>
    ${field('Booking or order reference','ref',state.ref,'maxlength="128" required')}${btn('Find payment','type="submit"')}</form>`);
+ if(preview&&state.kind==='moving') return intro+find+panel('Moving checkout','<p>Contact ED’S for payment instructions for your confirmed move.</p>');
+ const terms=state.kind==='moving'?state.agreement:null;
+ if(terms&&!terms.accepted) return intro+find+panel(e(terms.title),`
+   <p>Review the terms for your confirmed moving booking and total of ${dollars(terms.totalCents)} CAD.</p>
+   <div class="finance-terms">${e(terms.body)}</div>
+   <form class="ops-form ops-stack" data-form="accept-move">
+     <label><input type="checkbox" name="accepted" required> I accept this moving agreement and confirmed price.</label>
+     ${btn('Accept and continue to payment','type="submit"')}
+   </form>`);
  if(!p) return intro+find;
  const choices=p.status==='quoted'?panel('Payment method', p.methods.length?`<form class="ops-form ops-stack" data-form="start">
-   <div class="finance-methods">${p.methods.map((key,index)=>`<label class="finance-method"><input name="method" type="radio" value="${e(key)}" ${index===0?'checked':''}><span><b>${e(key==='cash'&&(p.fulfillment==='ride')?'Cash Ride Payment':key==='cash'?'Cash on Delivery':methodNames[key][0])}</b><small>${e(methodNames[key][1])}</small></span></label>`).join('')}</div>
-   ${field('Optional tip (CAD)','tip','0.00','inputmode="decimal" required')}${btn(preview?'Simulate payment':'Continue to payment','type="submit"','engage')}</form>`:'<p class="muted">No payment methods are available. Contact ED’S.</p>'):'';
+   <div class="finance-methods">${p.methods.map((key,index)=>`<label class="finance-method"><input name="method" type="radio" value="${e(key)}" ${index===0?'checked':''}><span><b>${e(key==='cash'&&(p.fulfillment==='ride')?'Cash Ride Payment':key==='cash'?(p.kind==='moving'?'Cash moving payment':'Cash on Delivery'):methodNames[key][0])}</b><small>${e(methodNames[key][1])}</small></span></label>`).join('')}</div>
+   ${p.kind==='moving'?'':field('Optional tip (CAD)','tip','0.00','inputmode="decimal" required')}${btn(preview?'Simulate payment':'Continue to payment','type="submit"','engage')}</form>`:'<p class="muted">No payment methods are available. Contact ED’S.</p>'):'';
  const next=p.status==='checkout'?btn('Resume checkout','data-action="resume"','engage')+btn('Refresh status','data-action="refresh"','outline'):
    p.status==='awaiting_collection'?'<p>'+e(p.paymentNotes?.[p.method]||'ED’S will confirm the payment after verifying receipt.')+'</p>'+(p.invoice?'<p>Invoice '+e(p.invoice.number)+' · Due '+e(p.invoice.dueDate)+'</p>':'')+btn('Refresh status','data-action="refresh"','outline'):'';
- return intro+`<div class="finance-columns">${find}${panel('Amount due',`<p class="finance-reference">${e(p.ref)} · ${tag(messages[p.status]||p.status)}</p>${summary(p)}<div class="actions">${next}</div>`)}</div>${choices}`;
+ return intro+`<div class="finance-columns">${find}${panel('Amount due',`<p class="finance-reference">${e(p.ref)} · ${tag(messages[p.status]||p.status)}</p>${summary(p)}<div class="actions">${next}</div>`)}</div>${choices}${terms?.accepted?`<details class="ops-panel"><summary>Accepted moving agreement</summary>
+   <p><strong>${e(terms.title)}</strong></p><div class="finance-terms">${e(terms.body)}</div></details>`:''}`;
 }
 function verificationRequired(){
  const next='/account/?next='+encodeURIComponent('/pay/'+location.search);
@@ -69,7 +79,7 @@ function signIn(){
  return `<div class="finance-intro"><div class="eyebrow">ED’S</div><h1>${label}</h1><p>Sign in to view payment information.</p></div>${admin?panel('Staff sign-in',`<form data-form="signin" class="ops-form ops-stack compact">${field('Email','email','','type="email" required autocomplete="email"')}${field('Password','password','','type="password" required autocomplete="current-password"')}${btn('Sign In','type="submit"')}</form>`):`<a class="btn blue" href="${e(link)}">Sign In</a>`}`;
 }
 function recent(){
- return state.records.length?state.records.map(p=>`<article class="ops-job"><strong>${e(p.id)}</strong> ${tag(messages[p.status]||p.status)}<p>${dollars(p.totalCents)} · ${e(groupNames[p.group]||p.group)}${p.reviewRequired?' · Review required':''}</p>
+ return state.records.length?state.records.map(p=>`<article class="ops-job"><strong>${e(p.id)}</strong> ${tag(messages[p.status]||p.status)}<p>${dollars(p.totalCents)} · ${e(p.group==='moving'?'Moving':groupNames[p.group]||p.group)}${p.reviewRequired?' · Review required':''}</p>
   ${btn('Manage','data-action="manage" data-id="'+e(p.id)+'"','outline')}</article>`).join(''):'<p class="muted">No payments to display.</p>';
 }
 function overview(){
@@ -103,10 +113,11 @@ function manage(){
  return `<div class="finance-columns">
  ${panel('Manage payment',`<form class="ops-form ops-stack" data-form="manage">
  ${field('Payment ID','id',state.selected,'required maxlength="128"')}
- <label>Action<select name="action"><option value="offline">Confirm offline funds received by ED’S</option><option value="invoice">Record a business invoice</option><option value="risk">Clear fraud review</option><option value="refund">Refund full payment or refresh refund</option><option value="release">Release completed-job earnings</option></select></label>
+ <label>Action<select name="action"><option value="offline">Confirm offline funds received by ED’S</option><option value="invoice">Record a business invoice</option><option value="risk">Clear fraud review</option><option value="refund">Refund full payment or refresh refund</option><option value="void-move">Void an unpaid moving payment</option><option value="release">Release completed-job earnings</option></select></label>
  ${field('Verified reference, review note or refund reason','note','','maxlength="250"')}
  ${field('Invoice due date (for business billing)','dueDate','','type="date"')}
  ${check('Offline funds have been collected and remitted to ED’S','treasury')}
+ ${check('ED’S confirmed no funds were received (voiding a moving payment)','unpaid')}
  ${btn('Apply action','type="submit"')}</form>`)}
  ${panel('Recent payments',recent())}</div>`;
 }
@@ -142,10 +153,20 @@ const amount=(value,max=1000000)=>{
 };
 async function readPayment(){
  if(!/^[A-Za-z0-9_-]{1,128}$/.test(state.ref)) throw Error('Enter a valid booking or order reference.');
- if(preview){state.payment={...basePay,kind:state.kind,fulfillment:state.kind==='trip'?'ride':'delivery',ref:state.ref,id:state.kind+'_'+state.ref};return;}
- const uid=state.user?.uid;
- const payment=await api.call('getEdPayment',{kind:state.kind,ref:state.ref});
- if(uid&&state.user?.uid===uid&&api.auth.currentUser?.uid===uid) state.payment=payment;
+ if(preview){
+   state.payment=state.kind==='moving'?null:{...basePay,kind:state.kind,fulfillment:state.kind==='trip'?'ride':'delivery',ref:state.ref,id:state.kind+'_'+state.ref};
+   return;
+ }
+ const uid=state.user?.uid,kind=state.kind,ref=state.ref;
+ const current=()=>uid&&state.user?.uid===uid&&api.auth.currentUser?.uid===uid&&state.kind===kind&&state.ref===ref;
+ if(kind==='moving'){
+   const terms=await api.call('getMovingAgreement',{id:ref});
+   if(!current())return;
+   state.agreement=terms;
+   if(!terms.accepted){state.payment=null;return;}
+ }
+ const payment=await api.call('getEdPayment',{kind,ref});
+ if(current()) state.payment=payment;
 }
 const loadTotals=async()=>{
  if(preview) return;
@@ -187,7 +208,7 @@ async function initialize(){
    await useSessionAuth(authSdk,auth);
    authSdk.onAuthStateChanged(auth,async user=>{
      stops.forEach(stop=>stop());stops=[];
-     Object.assign(state,{user,owner:false,ready:true,payment:null,records:[],allocations:[],totals:{},settings:null,customerVerified:false,fareConfig:null,routeInfo:null,routeRef:null,selected:null,payoutId:null,notice:''});
+     Object.assign(state,{user,owner:false,ready:true,payment:null,agreement:null,records:[],allocations:[],totals:{},settings:null,customerVerified:false,fareConfig:null,routeInfo:null,routeRef:null,selected:null,payoutId:null,notice:''});
      render();
      if(!user)return;
      try{
@@ -208,7 +229,7 @@ async function initialize(){
          if(allowed&&state.ref) await refreshPayment();
        }
        if(auth.currentUser?.uid===user.uid) render();
-     }catch(error){if(auth.currentUser?.uid===user.uid)note(error.message,true);}
+     }catch(error){if(auth.currentUser?.uid===user.uid){render();note(error.message,true);}}
    });
  }catch{state.ready=true;render();note('Payments could not connect to Firebase.',true);}
 }
@@ -227,8 +248,17 @@ async function submit(form){
  const fields=new FormData(form);
  switch(form.dataset.form){
    case 'signin':await api.authSdk.signInWithEmailAndPassword(api.auth,fields.get('email').trim(),fields.get('password'));return;
-   case 'find':state.kind=fields.get('kind');state.ref=fields.get('ref').trim();state.payment=null;await readPayment();render();return;
-   case 'start':await start(fields.get('method'),amount(fields.get('tip'),50000));return;
+   case 'find':
+     state.kind=fields.get('kind');state.ref=fields.get('ref').trim();state.payment=null;state.agreement=null;
+     render();await readPayment();render();return;
+   case 'accept-move':{
+     const terms=state.agreement;
+     if(state.kind!=='moving'||!terms||terms.accepted||!fields.has('accepted')) return;
+     await api.call('acceptMovingAgreement',{id:state.ref,version:terms.version,quoteVersion:terms.quoteVersion,accepted:true});
+     try{await readPayment();}finally{render();}
+     return;
+   }
+   case 'start':await start(fields.get('method'),amount(fields.get('tip')||'0',50000));return;
    case 'settings':{
      const data={commissions:Object.fromEntries(Object.keys(groupNames).map(key=>[key,amount(fields.get(key),10000)])),
        methods:Object.keys(methodNames).filter(key=>fields.has(key)),
@@ -259,6 +289,11 @@ async function submit(form){
    }
    case 'manage':{
      const id=fields.get('id').trim(), action=fields.get('action'), text=fields.get('note').trim();
+     if(action==='void-move'){
+       if(!text||!fields.has('unpaid')) throw Error('Confirm the moving payment is unpaid and enter a reconciliation note.');
+       if(!preview) await api.call('voidEdMovingPayment',{id,reason:text,unpaid:true});
+       render();note(preview?'Demo action recorded.':'Unpaid moving payment voided.');return;
+     }
      if(action==='offline'&&(!fields.has('treasury')||!text)) throw Error('Confirm ED’S received the funds and enter a receipt reference.');
      if(action==='invoice'&&(!text||!fields.get('dueDate'))) throw Error('Enter the verified invoice number and due date.');
      if(['risk','refund'].includes(action)&&!text) throw Error('Enter a review note or refund reason.');

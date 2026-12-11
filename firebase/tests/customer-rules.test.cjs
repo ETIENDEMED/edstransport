@@ -30,6 +30,9 @@ before(async()=>{
       setDoc(doc(db,'drivers/mover-disabled/movingJobs/first'),{status:'confirmed'}),
       setDoc(doc(db,'movingFleet/truck'),{kind:'vehicle',status:'available'}),
       setDoc(doc(db,'movingAssignments/first'),{moverIds:['mover-a']}),
+      setDoc(doc(db,'movingCapacity/2085-07-20'),{capacity:1,reserved:0}),
+      setDoc(doc(db,'movingRates/local'),{active:true,baseBySize:{'Single item':12000}}),
+      setDoc(doc(db,'movingRequests/first/agreements/accepted'),{customerId:'customer-a',version:'private-test'}),
       setDoc(doc(db,'movingResourceDays/2085-07-20__asset__truck'),{moveId:'first'})
     ]);
   });
@@ -104,4 +107,21 @@ test('moving job details are limited to the assigned active mover and dispatch c
   await assertFails(setDoc(doc(dispatcher,'movingFleet/truck'),{status:'inactive'}));
   await assertFails(getDoc(doc(user('customer-a'),'movingAssignments/first')));
   await assertFails(getDoc(doc(mover,'movingFleet/truck')));
+});
+
+
+test('moving configuration and accepted agreement records cannot be written by web clients',async()=>{
+  const owner=user('customer-a');
+  const configAdmin=user('config-admin',{driverAdmin:true});
+  const dispatcher=user('staff',{dispatcher:true});
+  for(const path of ['movingCapacity/2085-07-20','movingRates/local','movingSettings/agreement']){
+    await assertFails(getDoc(doc(owner,path)));
+    await assertFails(getDoc(doc(dispatcher,path)));
+    await assertSucceeds(getDoc(doc(configAdmin,path)));
+    await assertFails(setDoc(doc(configAdmin,path),{unauthorized:true}));
+  }
+  const agreement='movingRequests/first/agreements/accepted';
+  await assertFails(getDoc(doc(owner,agreement)));
+  await assertFails(getDoc(doc(dispatcher,agreement)));
+  await assertFails(setDoc(doc(owner,agreement),{customerId:'customer-a',version:'client-override'}));
 });

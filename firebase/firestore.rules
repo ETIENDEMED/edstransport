@@ -141,8 +141,14 @@ service cloud.firestore {
       allow get: if dispatcher();
       allow list: if dispatcher() && request.query.limit <= 25;
     }
+    match /movingRates/{id} {
+      allow get: if admin();
+    }
+    match /movingCapacity/{day} {
+      allow get: if admin();
+    }
     match /movingSettings/{id} {
-      allow get: if id == 'catalog';
+      allow get: if id == 'catalog' || (id == 'agreement' && admin());
     }
     match /customers/{uid}/movingDrafts/{id} {
       allow get, delete: if customer(uid);

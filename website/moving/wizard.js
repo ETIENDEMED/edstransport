@@ -1,7 +1,6 @@
-import {escapeHtml as e,contactLinks,movingDayNow,validId} from './api.js';
+import {escapeHtml as e,contactLinks,movingDayNow,validId,propertySizes} from './api.js';
 
 const steps=['Moving service','Addresses and stops','Preferred date and time','Property type and size','Access and parking','Additional services','Contact and instructions','Review and submit'];
-const sizes=['Single item','Studio apartment','One-bedroom property','Two-bedroom property','Three-bedroom property','Four-bedroom property','Five-bedroom or larger property','Commercial property','Custom move'];
 const types=['House','Apartment or condo','Office or commercial space','Storage unit','Other'];
 const timeWindows=['Flexible','Morning','Afternoon','Evening'];
 const sessionKey='eds-moving-wizard';
@@ -102,10 +101,10 @@ export async function mountMovingWizard(root,api,catalog,kind){
       case 2:{
         const today=movingDayNow();
         return `<div class="moving-pair">${input('movingDay','Preferred moving date',data.movingDay,`type="date" min="${today}" ${data.serviceId==='same-day'?`max="${today}"`:''} required`)}
-          ${select('preferredTime','Preferred time in Alberta',timeWindows,data.preferredTime,'')}</div>`;
+          ${select('preferredTime','Preferred time in Alberta',timeWindows,data.preferredTime,'')}</div><p class="moving-hint" data-availability role="status"></p>`;
       }
       case 3:return `<div class="moving-pair">${select('propertyType','Property type',types,data.propertyType)}
-        ${select('propertySize','Property size',sizes,data.propertySize)}</div>`;
+        ${select('propertySize','Property size',propertySizes,data.propertySize)}</div>`;
       case 4:return `<div class="moving-pair">
         ${input('floors','Floors to climb',data.access.floors,'type="number" min="0" max="200" required')}
         ${input('staircases','Number of staircases',data.access.staircases,'type="number" min="0" max="200" required')}
@@ -188,6 +187,33 @@ export async function mountMovingWizard(root,api,catalog,kind){
         ${saved&&step===0?'<button type="button" class="btn moving-secondary" data-resume>Resume draft</button>':''}
       </div><p class="moving-status" role="status"></p></form>`;
     const form=root.querySelector('form');
+    const availability=form.querySelector('[data-availability]');
+    if(availability){
+      const date=form.elements.movingDay;
+      const check=async()=>{
+        const selected=date.value;
+        availability.textContent='';
+        if(!selected||!date.validity.valid)return;
+        if(!api){
+          availability.textContent='ED’S will check availability when you send your request.';
+          return;
+        }
+        availability.textContent='Checking availability…';
+        try{
+          const result=await api.call('checkMovingDay',{day:selected});
+          if(!form.isConnected||date.value!==selected)return;
+          availability.textContent={
+            available:'There is room on this date. ED’S will confirm your booking.',
+            full:'This date is full. Choose another date or ask ED’S about options.',
+            by_request:'Availability on this date is reviewed by dispatch.'
+          }[result.status]||'Availability will be checked by dispatch.';
+        }catch{
+          if(form.isConnected&&date.value===selected) availability.textContent='Availability will be checked by dispatch.';
+        }
+      };
+      date.addEventListener('change',check);
+      void check();
+    }
     if(focus) form.querySelector('h3').focus();
     form.addEventListener('input',event=>event.target.setCustomValidity?.(''));
     form.querySelector('[data-back]')?.addEventListener('click',()=>{persistStep(form);step--;render(true);});
@@ -223,7 +249,7 @@ export async function mountMovingWizard(root,api,catalog,kind){
         const {db,store}=api;
         await db.deleteDoc(db.doc(store,'customers',user.uid,'movingDrafts',requestId)).catch(()=>{});
         try{sessionStorage.removeItem(sessionKey);}catch{}
-        root.innerHTML=`<section class="moving-wizard"><h3 tabindex="-1">Moving request received</h3><p>Reference ${e(result.id)}</p><p>ED’S will contact you about availability and pricing.</p><div class="moving-actions"><a href="/account/?view=moves" class="btn blue">Open My Moves</a></div></section>`;
+        root.innerHTML=`<section class="moving-wizard"><h3 tabindex="-1">Moving request received</h3><p>Reference ${e(result.id)}</p>${result.estimate?`<p>Estimated total including GST: CA$${e((result.estimate.totalCents/100).toFixed(2))}</p>`:''}<p>ED’S will contact you with the final price and booking confirmation.</p><div class="moving-actions"><a href="/account/?view=moves" class="btn blue">Open My Moves</a></div></section>`;
         root.querySelector('h3').focus();
       }catch(error){
         showStatus(root,error?.code?.startsWith('functions/')&&error.code!=='functions/internal'?error.message:'Couldn’t send your moving request. Your details are here. Try again.');
