@@ -59,7 +59,7 @@ if(route==='home'){
 }
 
 const booking = document.getElementById('booking');
-mountRidePlanner(route,{configured:Boolean(firebaseConfig),send:sendRide});
+mountRidePlanner(route,{configured:Boolean(firebaseConfig),send:sendRide,estimate:estimateRide});
 
 const contact = document.getElementById('contact');
 if(contact) contact.onsubmit=event=>{
@@ -89,6 +89,15 @@ async function servicesForSubmission() {
   const account=auth.getAuth(app);
   await useSessionAuth(auth,account);
   return {auth,account,db,store:db.getFirestore(app)};
+}
+
+async function estimateRide(values) {
+  const base='https://www.gstatic.com/firebasejs/11.10.0/firebase-';
+  const [sdk,functions]=await Promise.all([import(base+'app.js'),import(base+'functions.js')]);
+  const app=sdk.getApps()[0]||sdk.initializeApp(firebaseConfig);
+  const call=functions.httpsCallable(functions.getFunctions(app,'northamerica-northeast1'),'estimateEdRide');
+  const {pickup,destination,pickupPostal,destinationPostal}=values;
+  return (await call({pickup,destination,...(pickupPostal?{pickupPostal}:{}),...(destinationPostal?{destinationPostal}:{})})).data;
 }
 
 async function sendRide(values) {

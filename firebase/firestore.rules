@@ -108,6 +108,9 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/marketStores/$(storeId)).data.published == true;
     }
     function paymentAdmin() { return signedIn() && request.auth.token.get('paymentAdmin', false) == true; }
+    match /rideRoutePricing/{id} {
+      allow get: if paymentAdmin();
+    }
     match /payments/{id} {
       allow get: if paymentAdmin();
       allow list: if paymentAdmin() && request.query.limit <= 50;

@@ -8,6 +8,7 @@ const pickupTime = new Intl.DateTimeFormat('en-CA', {
 });
 const draftKey = 'eds-ride-review';
 const draftLifetime = 30 * 60 * 1000;
+const cad = new Intl.NumberFormat('en-CA', {style:'currency',currency:'CAD'});
 
 function field(name, label, attributes) {
   return `<div class="planner-field"><label for="ride-${name}">${label}</label><input id="ride-${name}" name="${name}" aria-describedby="error-${name}" ${attributes}><span class="planner-error" id="error-${name}"></span></div>`;
@@ -85,7 +86,7 @@ function paragraph(text) {
   return node;
 }
 
-export function mountRidePlanner(route, {configured, send}) {
+export function mountRidePlanner(route, {configured, send, estimate}) {
   const form = document.getElementById('booking');
   if (!form) return;
   const review = document.getElementById('ride-review');
@@ -245,7 +246,26 @@ export function mountRidePlanner(route, {configured, send}) {
     }
     form.hidden = true;
     review.hidden = false;
-    review.replaceChildren(title,rows,paragraph('ED’S will check your route and fare, including applicable fees and GST.'));
+    review.replaceChildren(title,rows);
+    const price=paragraph(isRide&&configured?'Checking your fare estimate…':'ED’S will check your route and fare, including applicable fees and GST.');
+    price.setAttribute('role','status');
+    review.append(price);
+    if(isRide&&configured){
+      estimate(values).then(result=>{
+        if(!price.isConnected)return;
+        if(result.mode==='outside'){
+          price.textContent='ED’S offers passenger rides within Alberta.';
+          submit.disabled=true;
+          return;
+        }
+        if(Number.isSafeInteger(result.totalCents)){
+          const label=result.mode==='from'?'Fares start at':'Estimated fare';
+          price.textContent=`${label} ${cad.format(result.totalCents/100)} including GST and applicable fees. ED’S will verify the route before confirming.`;
+        }else price.textContent='Request a quote. ED’S will verify your Alberta route and confirm the fare.';
+      }).catch(()=>{
+        if(price.isConnected) price.textContent='Fare estimates are unavailable right now. ED’S will verify the route and confirm the fare.';
+      });
+    }
     if (configured) {
       review.append(paragraph('Sign in before sending so you can find your request and reference in My Account.'),submit,signIn);
     } else {

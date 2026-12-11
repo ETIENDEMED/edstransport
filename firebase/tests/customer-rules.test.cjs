@@ -125,3 +125,16 @@ test('moving configuration and accepted agreement records cannot be written by w
   await assertFails(getDoc(doc(dispatcher,agreement)));
   await assertFails(setDoc(doc(owner,agreement),{customerId:'customer-a',version:'client-override'}));
 });
+
+
+test('only the backend can verify Alberta ride coverage or write route prices',async()=>{
+  const owner=user('customer-a');
+  const finance=user('finance',{paymentAdmin:true});
+  const example=doc(owner,'trips/alberta-untrusted');
+  await assertFails(setDoc(example,{...trip,createdAt:serverTimestamp(),
+    rideCoverage:{province:'AB',pickupPostal:'T2P1V1',destinationPostal:'T4B1A1'}}));
+  const policy='rideRoutePricing/airdrie__calgary';
+  await assertFails(getDoc(doc(owner,policy)));
+  await assertSucceeds(getDoc(doc(finance,policy)));
+  await assertFails(setDoc(doc(finance,policy),{minimumFareCents:1}));
+});

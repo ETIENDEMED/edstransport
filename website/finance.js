@@ -8,7 +8,11 @@ const groupNames={transportation:'Transportation',food:'Food delivery',grocery:'
 const fareZones={'springbrook':'Springbrook','penhold':'Penhold','gasoline-alley':'Gasoline Alley',
   'red-deer-north':'North Red Deer','red-deer-south':'South Red Deer','innisfail':'Innisfail',
   'blackfalds':'Blackfalds','lacombe':'Lacombe','yyc':'Calgary International Airport','yeg':'Edmonton International Airport','other':'Other verified area'};
-const zoneSelect=(label,name,value)=>`<label>${label}<select name="${name}"><option value="">Use saved postal-code zone</option>${Object.entries(fareZones).map(([key,text])=>`<option value="${key}" ${value===key?'selected':''}>${text}</option>`).join('')}</select></label>`;
+function zoneOptions(){
+ const mapped=Object.values(state.fareConfig?.postalZones||{});
+ return {...Object.fromEntries(mapped.map(zone=>[zone,zone.replaceAll('-',' ')])),...fareZones};
+}
+const zoneSelect=(label,name,value,blank='Use saved postal-code zone')=>`<label>${label}<select name="${name}"><option value="">${blank}</option>${Object.entries(zoneOptions()).map(([key,text])=>`<option value="${e(key)}" ${value===key?'selected':''}>${e(text)}</option>`).join('')}</select></label>`;
 const metricNames={gross:'Gross collected',commissions:'Commissions',taxes:'Taxes',tips:'Tips',driver:'Driver payouts paid',merchant:'Merchant payouts paid'};
 const methodNames={
  stripe:['Credit cards & digital wallets','Visa, Mastercard, Apple Pay and Google Pay on eligible devices'],
@@ -88,6 +92,12 @@ function overview(){
  ${btn('Look up route','type="button" data-action="inspect-ride"','outline')}
  ${state.routeInfo?`<p class="finance-reference">Pickup: ${e(state.routeInfo.pickup)} ${e(state.routeInfo.pickupPostal||'')}<br>Destination: ${e(state.routeInfo.destination)} ${e(state.routeInfo.destinationPostal||'')}
    ${state.routeInfo.fare?.routeBaseCents!=null?`<br>${state.routeInfo.fare.minimum?'Starting base':'Fixed base'}: ${dollars(state.routeInfo.fare.routeBaseCents)} · Surcharges: ${dollars(state.routeInfo.fare.redDeerPickupCents+state.routeInfo.fare.regionalSurchargeCents)}`:''}</p>`:''}
+ ${state.routeInfo&&!state.routeInfo.verified?`<div class="ops-stack">
+   ${field('Verified pickup postal code','pickupPostal',state.routeInfo.pickupPostal,'maxlength="7"')}
+   ${field('Verified destination postal code','destinationPostal',state.routeInfo.destinationPostal,'maxlength="7"')}
+   ${check('Both addresses and the planned ride are in Alberta','verified')}
+   ${btn('Verify Alberta route','type="button" data-action="verify-route"','outline')}
+ </div>`:''}
  ${zoneSelect('Verified pickup zone','fromZone',state.routeInfo?.from)}${zoneSelect('Verified destination zone','toZone',state.routeInfo?.to)}
  ${field('Manual base fare before fees and tax (CAD)','base','','inputmode="decimal"')}
  <p class="muted">Checkout adds 5% GST to the fare and required fees.</p>
@@ -95,7 +105,8 @@ function overview(){
 }
 function settings(){
  const cfg=state.settings||{methods:[],commissions:{},paymentNotes:{}};
- return panel('Commission & payment methods',`<form class="ops-form ops-stack" data-form="settings"><fieldset><legend>Commission rates</legend>${Object.entries(groupNames).map(([key,label])=>field(label+' (%)',key,decimal(cfg.commissions?.[key]),'required type="number" min="0" max="100" step="0.01"')).join('')}</fieldset>
+ return panel('Commission & payment methods',`<form class="ops-form ops-stack" data-form="settings"><fieldset><legend>Commission rates</legend><p>Passenger fares are split 80% to the driver and 20% to ED’S before GST. Drivers receive in-app tips separately.</p>
+ ${Object.entries(groupNames).filter(([key])=>key!=='transportation').map(([key,label])=>field(label+' (%)',key,decimal(cfg.commissions?.[key]),'required type="number" min="0" max="100" step="0.01"')).join('')}</fieldset>
  <fieldset><legend>Enabled methods</legend>${Object.entries(methodNames).map(([key,[label]])=>check(e(label),key,cfg.methods?.includes(key))).join('')}</fieldset>
  ${['etransfer','invoice','cash','interac','samsung'].map(key=>field(methodNames[key][0]+' instructions','note_'+key,cfg.paymentNotes?.[key],'maxlength="400"')).join('')}
  ${btn('Save settings','type="submit"')}</form>`);
@@ -103,12 +114,31 @@ function settings(){
 function rideFares(){
  const cfg=state.fareConfig||{};
  const mappings=Object.entries(cfg.postalZones||{}).map(([postal,zone])=>postal+' | '+zone).join('\n');
- return panel('Postal-code ride pricing',`<form class="ops-form ops-stack" data-form="ride-fares">
- <label>Verified full postal codes<textarea name="postalZones" rows="8" placeholder="Full postal code | zone">${e(mappings)}</textarea></label>
- <p class="muted">Enter one postal code per line. Use these zone names: ${e(Object.keys(fareZones).join(', '))}.</p>
- <p class="muted">The server applies 5% Alberta GST. Unmapped addresses, airport estimates and “from” fares need staff confirmation.</p>
- ${btn('Save ride pricing','type="submit"')}</form>`);
+ const policy=state.routePolicy||{};
+ const cost=(label,key)=>field(label,key,policy[key]==null?'':decimal(policy[key]),'type="number" min="0.01" max="10000" step="0.01"');
+ const zoneBlank='Choose an Alberta fare zone';
+ return panel('Alberta postal coverage',`<form class="ops-form ops-stack" data-form="ride-fares">
+ <label>Verified postal-code zones<textarea name="postalZones" rows="8" placeholder="Full code or prefix | zone">${e(mappings)}</textarea></label>
+ <p class="muted">Enter one verified Alberta code or prefix per line with a zone slug, such as red-deer-north or calgary. Full postal codes override prefixes. Use full codes for airports.</p>
+ ${btn('Save postal coverage','type="submit"')}</form>`)+panel('Route pricing',`<form class="ops-form ops-stack" data-form="route-price">
+ ${zoneSelect('Pickup zone','from',policy.from,zoneBlank)}
+ ${zoneSelect('Destination zone','to',policy.to,zoneBlank)}
+ ${btn('Load saved route','type="button" data-action="load-route-price"','outline')}
+ <label>Pricing method<select name="mode">
+   <option value="quote" ${!policy.mode||policy.mode==='quote'?'selected':''}>Request a quote</option>
+   <option value="market" ${policy.mode==='market'?'selected':''}>UberX benchmark and cost floor</option>
+   <option value="fixed" ${policy.mode==='fixed'?'selected':''}>Fixed fare</option>
+ </select></label>
+ ${cost('Sustainable minimum including required fees, before GST (CAD)','minimumFareCents')}
+ ${cost('Fixed fare including required fees, before GST (CAD)','fixedFareCents')}
+ ${cost('Comparable UberX total including tax (CAD)','benchmarkCents')}
+ ${field('Benchmark checked on','checkedOn',policy.checkedOn,'type="date"')}
+ ${field('Uber route source','reference',policy.reference,'type="url" maxlength="500"')}
+ ${field('Target discount (%)','discount',policy.discountBps==null?'12.5':policy.discountBps/100,'type="number" min="10" max="15" step="0.01"')}
+ <p class="muted">Benchmarks expire after 30 days. An estimate never goes below the sustainable minimum. Published local fares stay in effect.</p>
+ ${btn('Save route pricing','type="submit"')}</form>`);
 }
+
 function manage(){
  return `<div class="finance-columns">
  ${panel('Manage payment',`<form class="ops-form ops-stack" data-form="manage">
@@ -132,7 +162,7 @@ function payout(){
 function staff(){
  if(!state.owner&&!preview) return panel('Access restricted','<p>A Payments Admin account is required.</p>');
  const pages={overview:'Overview',settings:'Commissions',rideFares:'Ride Pricing',manage:'Refunds & reconciliation',payout:'Payouts'};
- return `<div class="finance-intro"><div class="eyebrow">ED’S Transport &amp; Delivery</div><h1>Payments Admin</h1><p>Review collected payments, fees, taxes, and amounts owed to drivers and merchants.</p></div>
+ return `<div class="finance-intro"><div class="eyebrow">ED’S Transport &amp; Delivery</div><h1>Payments Admin</h1><p>Review collected payments, GST, and amounts owed to drivers and merchants.</p></div>
  <div class="actions">${Object.entries(pages).map(([key,title])=>btn(title,'data-tab="'+key+'" aria-current="'+(key===state.tab?'page':'false')+'"',key===state.tab?'blue':'outline')).join('')}</div><div class="ops-section">${{overview,settings,rideFares,manage,payout}[state.tab]()}</div>`;
 }
 function render(){
@@ -208,7 +238,7 @@ async function initialize(){
    await useSessionAuth(authSdk,auth);
    authSdk.onAuthStateChanged(auth,async user=>{
      stops.forEach(stop=>stop());stops=[];
-     Object.assign(state,{user,owner:false,ready:true,payment:null,agreement:null,records:[],allocations:[],totals:{},settings:null,customerVerified:false,fareConfig:null,routeInfo:null,routeRef:null,selected:null,payoutId:null,notice:''});
+     Object.assign(state,{user,owner:false,ready:true,payment:null,agreement:null,records:[],allocations:[],totals:{},settings:null,customerVerified:false,fareConfig:null,routeInfo:null,routeRef:null,routePolicy:null,selected:null,payoutId:null,notice:''});
      render();
      if(!user)return;
      try{
@@ -260,7 +290,7 @@ async function submit(form){
    }
    case 'start':await start(fields.get('method'),amount(fields.get('tip')||'0',50000));return;
    case 'settings':{
-     const data={commissions:Object.fromEntries(Object.keys(groupNames).map(key=>[key,amount(fields.get(key),10000)])),
+     const data={commissions:Object.fromEntries(Object.keys(groupNames).map(key=>[key,key==='transportation'?2000:amount(fields.get(key),10000)])),
        methods:Object.keys(methodNames).filter(key=>fields.has(key)),
        paymentNotes:Object.fromEntries(['etransfer','invoice','cash','interac','samsung'].map(key=>[key,fields.get('note_'+key)]))};
      if(!preview) await api.call('setEdPaymentSettings',data);
@@ -269,13 +299,24 @@ async function submit(form){
    case 'ride-fares':{
      const postalZones=fields.get('postalZones').split(/\r?\n/).filter(line=>line.trim()).map(line=>{
        const [postal,zone,...extra]=line.split('|').map(value=>value.trim());
-       if(!postal||!zone||extra.length||!fareZones[zone]) throw Error('Use full postal code | zone on each line.');
+       if(!postal||!zone||extra.length||!/^([a-z0-9]+-)*[a-z0-9]+$/.test(zone)) throw Error('Use Alberta postal code or prefix | zone on each line.');
        return {postal,zone};
      });
      const data={postalZones};
      if(!preview) await api.call('setEdRideFares',data);
      state.fareConfig={...data,postalZones:Object.fromEntries(postalZones.map(({postal,zone})=>[postal,zone]))};
      render();note('Ride pricing saved.');return;
+   }
+   case 'route-price':{
+     const mode=fields.get('mode'),from=fields.get('from'),to=fields.get('to');
+     const data={mode,from,to,minimumFareCents:amount(fields.get('minimumFareCents'))};
+     if(mode==='fixed') data.fixedFareCents=amount(fields.get('fixedFareCents'));
+     if(mode==='market') Object.assign(data,{
+       benchmarkCents:amount(fields.get('benchmarkCents')),checkedOn:fields.get('checkedOn'),
+       reference:fields.get('reference').trim(),discountBps:amount(fields.get('discount'),1500)
+     });
+     if(!preview) await api.call('setEdRideRoutePricing',data);
+     state.routePolicy=data;render();note('Route pricing saved.');return;
    }
    case 'quote':{
      const data={ref:fields.get('ref').trim(),fromZone:fields.get('fromZone'),toZone:fields.get('toZone'),
@@ -329,6 +370,24 @@ async function click(button){
  const {action,tab,id}=button.dataset;
  if(tab){state.tab=tab;if(tab==='overview'&&!preview)await loadTotals();render();return;}
  if(action==='logout'){await api.authSdk.signOut(api.auth);return;}
+ if(action==='load-route-price'){
+   const form=button.closest('form'),from=form.elements.from.value,to=form.elements.to.value;
+   if(!from||!to) throw Error('Choose both Alberta fare zones.');
+   const key=[from,to].sort().join('__');
+   const saved=preview?null:(await api.db.getDocFromServer(api.db.doc(api.store,'rideRoutePricing',key))).data();
+   state.routePolicy={...saved,from,to};render();note(saved?'Saved route loaded.':'No saved policy for this route.');return;
+ }
+ if(action==='verify-route'){
+   const form=button.closest('form');
+   if(form.elements.ref.value.trim()!==state.routeRef) throw Error('Look up this booking before verifying the route.');
+   if(!form.elements.verified.checked) throw Error('Confirm both addresses and the planned ride are in Alberta.');
+   if(!preview){
+     await api.call('verifyEdRideCoverage',{tripId:state.routeRef,pickupPostal:form.elements.pickupPostal.value,
+       destinationPostal:form.elements.destinationPostal.value,verified:true});
+     state.routeInfo=await api.call('inspectEdRideRoute',{ref:state.routeRef});
+   }else state.routeInfo={...state.routeInfo,verified:true};
+   render();note('Alberta route verified.');return;
+ }
  if(action==='inspect-ride'){
    const form=button.closest('form'),ref=form.elements.ref.value.trim();
    if(!ref) throw Error('Enter the booking reference.');

@@ -128,10 +128,16 @@ function adminPage(){
   if(state.page==='dispatch'){
     const cards=list(state.requested,trip=>`<article class="ops-job"><h3>${e(trip.service)}</h3><p>${e(trip.pickup)} to ${e(trip.destination)}</p>
       <p>${e(trip.scheduledAt?date(trip.scheduledAt):'As soon as possible')} · ${e(trip.id)}</p>
-      <form class="ops-form actions" data-form="dispatch" data-id="${e(trip.id)}">
+      ${trip.category==='ride'&&!trip.rideCoverage&&!state.demo?`<form class="ops-form ops-stack" data-form="verify-ride" data-id="${e(trip.id)}">
+        <p>Verify the route before a driver is offered this ride.</p>
+        <label>Verified pickup postal code<input name="pickupPostal" value="${e(trip.pickupPostal)}" required maxlength="7"></label>
+        <label>Verified destination postal code<input name="destinationPostal" value="${e(trip.destinationPostal)}" required maxlength="7"></label>
+        <label><input name="verified" type="checkbox" required> Both addresses and the planned ride are in Alberta.</label>
+        <div class="actions">${btn('Verify Alberta route','type="submit"')}${btn('Cancel request',`type="button" data-action="cancel" data-id="${e(trip.id)}"`,'outline')}</div>
+      </form>`:`<form class="ops-form actions" data-form="dispatch" data-id="${e(trip.id)}">
         <label>Driver<select name="uid" required><option value="">Choose an available driver</option>${state.drivers.filter(d=>d.active&&!d.busy).map(d=>`<option value="${e(d.id)}">${e(d.name)}</option>`).join('')}</select></label>
         ${btn('Assign manually','type="submit"')}${btn('Cancel request',`type="button" data-action="cancel" data-id="${e(trip.id)}"`,'outline')}
-      </form></article>`,'No unassigned bookings.');
+      </form>`}</article>`,'No unassigned bookings.');
     const assigned=list(state.active,trip=>`<article class="ops-job"><div class="ops-head"><h3>${e(trip.service)}</h3>${badge(statuses[trip.status]||trip.status)}</div>
       <p>${e(trip.pickup)} to ${e(trip.destination)}</p><p>${e(trip.driver?.name||'Assigned driver')} · ${e(trip.id)}</p>
       ${trip.scheduledAt?`<p>${e(date(trip.scheduledAt))} Alberta time</p>`:''}
@@ -145,7 +151,7 @@ function adminPage(){
     <label>Category<select name="type">${Object.entries(ledgerTypes).filter(([key])=>!isCompleted(key)).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></label>
     <label>Completed booking ID<input name="tripId" maxlength="128" placeholder="Optional only for bonuses"></label>
     <label>Amount in CAD<input name="amount" inputmode="decimal" placeholder="25.00" required maxlength="8"></label>
-    <p class="muted">Record revenue, tips and bonuses for driver reporting. This entry does not transfer funds.</p>
+    <p class="muted">Record eligible legacy earnings and bonuses. New ride earnings and in-app tips are posted when Payments releases the fare.</p>
     ${btn('Record entry','type="submit"')}
     </form>`)}${section('Recent ledger entries',`<form class="ops-form actions" data-form="ledger"><label>Driver account ID<input name="uid" required value="${e(state.ledgerDriver)}" list="driver-ids" maxlength="128"></label>${btn('Load ledger','type="submit"','outline')}</form>
     <div class="ops-section">${list(state.ledger,entry=>`<article class="ops-job"><strong>${e(ledgerTypes[entry.type]||entry.type)}</strong><p>${isCompleted(entry.type)?'Trip completed':money(entry.amountCents)} · ${e(entry.day)}</p>${entry.tripId?`<p>${e(entry.tripId)}</p>`:''}</article>`,'Select a driver to view their ledger.')}</div>`)}
@@ -518,6 +524,15 @@ async function submitted(form,submitter){
       if(!state.demo) await api.run('reviewDriverApplication',{uid:app.id,batch:app.batch,decision,note,checks:selected});
       state.applications=state.applications.filter(item=>item.id!==app.id);state.review=null;
       render();show(decision==='approved'?'Driver approved and activated.':'Changes requested.');return;
+    }
+    case 'verify-ride': {
+      const tripId=form.dataset.id;
+      if(!fields.has('verified')) throw Error('Confirm both verified addresses and the planned route are in Alberta.');
+      await api.run('verifyEdRideCoverage',{tripId,pickupPostal:fields.get('pickupPostal'),
+        destinationPostal:fields.get('destinationPostal'),verified:true});
+      const job=state.requested.find(item=>item.id===tripId);
+      if(job) job.rideCoverage={province:'AB'};
+      render();show('Alberta route verified. Eligible drivers can receive this ride.');return;
     }
     case 'dispatch': {
       const id=form.dataset.id, uid=fields.get('uid');

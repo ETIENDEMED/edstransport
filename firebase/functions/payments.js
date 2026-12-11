@@ -2,7 +2,9 @@ const {requireCustomerAccess}=require('./customer-access');
 const {movingBalance}=require('./moving-commerce');
 const Stripe=require('stripe');
 const {createHash}=require('node:crypto');
-const {zones,normalizePostal,zoneFor,routeFare}=require('./ride-fares');
+const {zones,normalizeZonePostal,zoneFor,validZone,verifiedAlbertaRide,outsideAlberta,rideCommissionBps,rideGst}=require('./ride-fares');
+const {loadRidePrice}=require('./ride-pricing');
+const {dayKey}=require('./driver-management');
 const {FieldValue,Timestamp,AggregateField}=require('firebase-admin/firestore');
 const {defineSecret}=require('firebase-functions/params');
 const {onCall,onRequest,HttpsError}=require('firebase-functions/v2/https');
@@ -33,7 +35,7 @@ function appOrigin(){
 }
 const cad=amount=>(amount/100).toFixed(2);
 // Alberta GST on taxable ED’S trip fares, including mandatory fees.
-const albertaTripGst=baseCents=>Math.round(baseCents/20);
+const albertaTripGst=rideGst;
 const fromCad=value=>typeof value==='string'&&/^\d+\.\d{2}$/.test(value)?Number(value.replace('.','')):NaN;
 const moneyMatches=(amount,currency,expected)=>amount===expected&&currency?.toLowerCase()==='cad';
 const finance=auth=>auth.token.paymentAdmin===true;
@@ -85,6 +87,21 @@ function payments(db,region){
   function collectible(kind,record){
     if(['rejected','cancelled'].includes(stateFor(kind,record))) fail('failed-precondition','This booking was cancelled or declined.');
   }
+  const ridePolicy='alberta-v2';
+  const rideSplit=baseCents=>({commissionCents:Math.round(baseCents*rideCommissionBps/10000),
+    commissionRateBps:rideCommissionBps,farePolicy:ridePolicy});
+  const requireRideCoverage=trip=>{
+    if(!verifiedAlbertaRide(trip)) fail('failed-precondition','ED’S must verify both Alberta addresses before finalizing payment.');
+  };
+  function rideZones(trip,mapping){
+    const verified=verifiedAlbertaRide(trip);
+    const pickupPostal=verified?trip.rideCoverage.pickupPostal:trip.pickupPostal;
+    const destinationPostal=verified?trip.rideCoverage.destinationPostal:trip.destinationPostal;
+    return {
+      pickupPostal:pickupPostal||null,destinationPostal:destinationPostal||null,
+      from:zoneFor(pickupPostal,trip.pickup,mapping),to:zoneFor(destinationPostal,trip.destination,mapping)
+    };
+  }
   function tripGroup(trip){
     return trip.category==='ride'?'transportation':trip.service==='Grocery delivery'?'grocery':'parcel';
   }
@@ -97,12 +114,16 @@ function payments(db,region){
       if(prior&&!quote&&!(kind==='moving'&&prior.status==='quoted')){
         if(kind!=='trip'||prior.status!=='quoted') return {id:payment.id,...prior};
         collectible(kind,object);
+        const isRide=object.category==='ride';
+        if(isRide) requireRideCoverage(object);
         const taxCents=albertaTripGst(prior.baseCents);
         const totalCents=prior.baseCents+taxCents+prior.tipCents;
-        if(prior.taxCents!==taxCents||prior.totalCents!==totalCents){
-          tx.update(payment,{taxCents,totalCents,updatedAt:stamp()});
+        const commission=isRide?rideSplit(prior.baseCents):{};
+        if(prior.taxCents!==taxCents||prior.totalCents!==totalCents||
+            (isRide&&(prior.commissionRateBps!==rideCommissionBps||prior.farePolicy!==ridePolicy))){
+          tx.update(payment,{taxCents,totalCents,...commission,updatedAt:stamp()});
         }
-        return {id:payment.id,...prior,taxCents,totalCents};
+        return {id:payment.id,...prior,taxCents,totalCents,...commission};
       }
       collectible(kind,object);
       if(prior&&prior.status!=='quoted') fail('failed-precondition','The quote is locked after payment starts.');
@@ -113,29 +134,31 @@ function payments(db,region){
         if(object.marketOrderId) fail('failed-precondition','Pay for this delivery from the marketplace order.');
         group=tripGroup(object);
         if(object.category==='ride'){
-          const settings=(await tx.get(fareConfig)).data()||{};
-          const mapping=settings.postalZones||{};
-          const from=quote?.fromZone||zoneFor(object.pickupPostal,object.pickup,mapping);
-          const to=quote?.toZone||zoneFor(object.destinationPostal,object.destination,mapping);
-          const route=routeFare(from,to);
-          if(!route){
-            fail('failed-precondition','ED’S must verify the pickup and destination zones before pricing this ride.');
+          requireRideCoverage(object);
+          const mapping=(await tx.get(fareConfig)).data()?.postalZones||{};
+          const matched=rideZones(object,mapping);
+          const approvedZones=new Set([...zones,...Object.values(mapping)]);
+          const from=matched.from||quote?.fromZone||'other';
+          const to=matched.to||quote?.toZone||'other';
+          if(!approvedZones.has(from)||!approvedZones.has(to)||
+              (quote?.fromZone&&matched.from&&quote.fromZone!==matched.from)||
+              (quote?.toZone&&matched.to&&quote.toZone!==matched.to)){
+            fail('invalid-argument','Use the verified postal-code zones for both addresses.');
           }
-          const fixed=route.routeBaseCents!==null&&!route.minimum;
-          if(!quote&&!fixed){
-            fail('failed-precondition','ED’S must confirm your ride fare before payment.');
-          }
-          if(fixed&&quote?.baseCents!=null&&quote.baseCents!==route.routeBaseCents){
+          const route=await loadRidePrice(db,from,to,tx);
+          const automatic=route.mode==='fixed'||route.mode==='estimate';
+          const manual=quote?.baseCents;
+          if(!automatic&&manual==null) fail('failed-precondition','ED’S must confirm your ride fare before payment.');
+          if(route.mode==='fixed'&&manual!=null&&manual!==route.routeBaseCents){
             fail('failed-precondition','This route uses a fixed base fare. Clear the manual fare to apply it.');
           }
-          const routeBaseCents=fixed?route.routeBaseCents:cents(quote?.baseCents);
-          if(!routeBaseCents||(route.minimum&&routeBaseCents<route.routeBaseCents)){
-            fail('failed-precondition','The quoted base fare must meet the listed starting price.');
-          }
+          const routeBaseCents=manual==null?route.routeBaseCents:cents(manual);
           baseCents=routeBaseCents+route.redDeerPickupCents+route.regionalSurchargeCents;
+          if(!routeBaseCents||baseCents<route.minimumSubtotalCents){
+            fail('failed-precondition','The quoted fare must meet the sustainable minimum.');
+          }
           taxCents=albertaTripGst(baseCents);
-          fare={...route,routeBaseCents};
-        }else{
+          fare={...route,routeBaseCents,subtotalCents:baseCents,taxCents,totalCents:baseCents+taxCents};        }else{
           if(!quote) fail('failed-precondition','ED’S is preparing your fare. Try again after receiving your quote.');
           baseCents=cents(quote.baseCents);taxCents=albertaTripGst(baseCents);
         }
@@ -153,11 +176,13 @@ function payments(db,region){
       }
       if(baseCents<=0) fail('failed-precondition','Payment amount is unavailable.');
       const methodList=Array.isArray(settings.methods)?settings.methods.filter(approvedMethod):[];
-      const rate=kind==='moving'?0:settings.commissions?.[group];
+      const isRide=kind==='trip'&&object.category==='ride';
+      const rate=isRide?rideCommissionBps:kind==='moving'?0:settings.commissions?.[group];
       if(!Number.isSafeInteger(rate)) fail('failed-precondition','ED’S must configure this commission first.');
       const commissionCents=Math.round((kind==='order'?merchantBase:baseCents)*rate/10000);
       const data={kind,ref:origin.id,customerId:object.customerId,group,status:'quoted',currency:'cad',baseCents,taxCents,tipCents:0,
         totalCents:baseCents+taxCents,commissionCents,commissionRateBps:rate,merchantId,driverBase,merchantBase,
+        ...(isRide?{farePolicy:ridePolicy}:{}),
         fulfillment:kind==='order'?object.mode:kind==='moving'?'moving':object.category==='ride'?'ride':'delivery',
         methods:methodList,paymentNotes:settings.paymentNotes||{},...(fare?{fare}:{}),...(movingQuoteVersion?{movingQuoteVersion}:{}),createdAt:prior?.createdAt||stamp(),updatedAt:stamp()};
       tx.set(payment,data);
@@ -186,11 +211,9 @@ function payments(db,region){
     const [doc,configDoc]=await db.getAll(ref,fareConfig);
     const trip=doc.data();
     if(!trip) fail('not-found','Booking unavailable.');
-    const mapping=configDoc.data()?.postalZones||{};
-    const from=zoneFor(trip.pickupPostal,trip.pickup,mapping);
-    const to=zoneFor(trip.destinationPostal,trip.destination,mapping);
-    return {pickup:trip.pickup,destination:trip.destination,pickupPostal:trip.pickupPostal||null,
-      destinationPostal:trip.destinationPostal||null,from,to,fare:routeFare(from,to)};
+    const matched=rideZones(trip,configDoc.data()?.postalZones||{});
+    return {pickup:trip.pickup,destination:trip.destination,...matched,
+      verified:verifiedAlbertaRide(trip),fare:await loadRidePrice(db,matched.from,matched.to)};
   },{admin:true});
 
   const setEdRideFares=call(async(data,auth)=>{
@@ -199,9 +222,9 @@ function payments(db,region){
     }
     const postalZones={};
     for(const entry of data.postalZones){
-      const code=normalizePostal(entry?.postal);
-      if(!code||!zones.includes(entry?.zone)||Object.hasOwn(postalZones,code)){
-        fail('invalid-argument','Use a unique full Alberta postal code and a valid fare zone on every line.');
+      const code=normalizeZonePostal(entry?.postal);
+      if(!code||!validZone(entry?.zone)||(['yyc','yeg'].includes(entry.zone)&&code.length!==6)||Object.hasOwn(postalZones,code)){
+        fail('invalid-argument','Use a unique Alberta postal code or prefix and a valid zone. Airports require full codes.');
       }
       postalZones[code]=entry.zone;
     }
@@ -218,12 +241,22 @@ function payments(db,region){
       const object=(await tx.get(source(payment.kind,payment.ref))).data();
       if(!object) fail('not-found','Booking unavailable.');
       collectible(payment.kind,object);
+      const isRide=payment.kind==='trip'&&object.category==='ride';
+      if(isRide&&(outsideAlberta(object.pickup,object.pickupPostal)||outsideAlberta(object.destination,object.destinationPostal))){
+        fail('failed-precondition','ED’S passenger operations are limited to Alberta.');
+      }
       if(payment.status==='paid'||payment.status==='awaiting_collection') return {id:ref.id,...payment};
       if(payment.status==='checkout'&&payment.method===data.method){
         if(expires(payment.checkoutStarted,maxRetry)) fail('failed-precondition','This checkout needs staff reconciliation before it can be retried.');
         return {id:ref.id,...payment};
       }
       if(payment.status!=='quoted') fail('failed-precondition','This payment is locked to an existing checkout. Contact ED’S if the link no longer works.');
+      if(isRide){
+        requireRideCoverage(object);
+        if(payment.farePolicy!==ridePolicy||payment.commissionRateBps!==rideCommissionBps){
+          fail('failed-precondition','Open your fare again before starting checkout.');
+        }
+      }
       if(payment.kind==='trip'&&payment.taxCents!==albertaTripGst(payment.baseCents)){
         fail('failed-precondition','GST has been updated. Select Find payment to review your new total before continuing.');
       }
@@ -447,6 +480,18 @@ function payments(db,region){
       if((driverAmount>0&&!driverId)||(merchantAmount>0&&!payment.merchantId)) fail('failed-precondition','A payout recipient is missing.');
       const dues=[['driver',driverId,driverAmount],['merchant',payment.merchantId,merchantAmount]].filter(entry=>entry[2]>0);
       const accounts=dues.length?await tx.getAll(...dues.map(([role,uid])=>recipients.doc(role+'_'+uid))):[];
+      if(payment.farePolicy===ridePolicy&&driverId){
+        const ledger=db.doc('drivers/'+driverId).collection('ledger');
+        const entries=[
+          [ledger.doc('revenue_'+payment.ref),'ride',driverAmount-payment.tipCents],
+          [ledger.doc('tip_'+payment.ref),'tip',payment.tipCents]
+        ].filter(([, , amount])=>amount>0);
+        const existing=entries.length?await tx.getAll(...entries.map(([doc])=>doc)):[];
+        for(const [index,[doc,type,amountCents]] of entries.entries()){
+          if(existing[index].exists) continue;
+          tx.create(doc,{type,amountCents,tripId:payment.ref,paymentId:ref.id,createdAt:stamp(),day:dayKey(new Date())});
+        }
+      }
       for(let index=0;index<dues.length;index++){
         const [role,uid,amountCents]=dues[index], account=accounts[index].data();
         tx.create(allocations.doc(ref.id+'_'+role),{paymentId:ref.id,role,uid,amountCents,currency:'cad',status:'available',weekly:account?.weekly===true,
@@ -499,6 +544,13 @@ function payments(db,region){
     await db.runTransaction(async tx=>{
       const [latest,...dues]=await tx.getAll(ref,...findAllocations(ref.id));
       if(latest.data()?.status!=='refunding') return;
+      const driverId=dues.find(doc=>doc.exists&&doc.get('role')==='driver')?.get('uid');
+      const earned=completed&&latest.get('farePolicy')===ridePolicy&&driverId?await tx.getAll(
+        ...['revenue_','tip_'].map(prefix=>db.doc('drivers/'+driverId).collection('ledger').doc(prefix+latest.get('ref')))
+      ):[];
+      for(const entry of earned){
+        if(entry.get('paymentId')===ref.id) tx.update(entry.ref,{amountCents:0,voidedAt:stamp()});
+      }
       tx.update(ref,{refundProviderId:refundId,status:completed?'refunded':'refunding',updatedAt:stamp(),...(completed?{refundedAt:stamp()}:{})});
       if(completed){
         dues.filter(entry=>entry.exists).forEach(entry=>tx.update(entry.ref,{status:'void',updatedAt:stamp()}));
