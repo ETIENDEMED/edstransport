@@ -223,3 +223,37 @@ validation. Backend tests run fare calculations and trip handlers with in-memory
 documents. They do not verify Firestore rules, concurrent transactions, real
 sign-in, notifications or payments. The Flutter tests exercise booking fields
 and trip labels without initializing Firebase.
+
+## Isolated ride checks
+
+Use Node 22, Java 21, Firebase CLI 15.39.0 and the Python browser dependencies above.
+Install the server dependencies and run from the repository root.
+
+```sh
+npm ci --prefix firebase/functions
+npm install --global firebase-tools@15.39.0
+bash tests/run-emulators.sh
+```
+
+The script starts and stops disposable Auth and Firestore emulators on loopback
+ports 9099 and 8180. It uses the demo-eds-staging project and synthetic data.
+No Firebase login is needed. Firebase CLI downloads its emulator on first use.
+The browser test downloads checksum-verified SDK modules and substitutes config
+only in its test page. It registers a synthetic account, submits the website
+booking form and reads the trip from the server after reload.
+
+A separate test creates a ride, verifies access rules for four accounts, invokes
+the exported handlers locally and checks dispatch, acceptance, tracking,
+completion and position deletion. This exercises real emulator transactions.
+It does not test deployed event delivery, callable transport, FCM or payments.
+
+### Flutter debug connection
+
+Start the local services in a separate terminal from firebase/ with
+`firebase emulators:start --project demo-eds-staging --only auth,firestore`.
+Use a clean Android emulator or iOS simulator on the same machine. From customer/
+run `flutter run --debug --dart-define=ED_LOCAL_RIDE=true`. Use synthetic email
+accounts only. The named demo app points to local services. Social sign-in,
+phone login, notifications and checkout are disabled in this mode. The normal
+build still requires native Firebase configuration. This manual setup runs
+Auth and Firestore only, so no automatic dispatch occurs.

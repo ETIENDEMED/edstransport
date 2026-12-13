@@ -13,7 +13,7 @@ class Handler(SimpleHTTPRequestHandler):
         pass
 
 
-class Website(unittest.TestCase):
+class BrowserCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         root = Path(__file__).resolve().parents[1] / "website"
@@ -42,6 +42,8 @@ class Website(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+
+class Website(BrowserCase):
     def test_service_links(self):
         for path, service in [("/airport/", "Airport ride"), ("/medical/", "Medical ride"),
                               ("/book/?service=scheduled", "Scheduled ride"),

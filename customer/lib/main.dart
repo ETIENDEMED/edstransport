@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -30,14 +31,28 @@ const deliveries = [
   'Document delivery',
 ];
 const liveStatuses = ['assigned', 'en_route', 'in_progress'];
-final auth = FirebaseAuth.instance;
-final db = FirebaseFirestore.instance;
+const localRide = bool.fromEnvironment('ED_LOCAL_RIDE');
+late final FirebaseAuth auth;
+late final FirebaseFirestore db;
 typedef Data = Map<String, dynamic>;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
-    await Firebase.initializeApp();
+    if (localRide) {
+      if (!kDebugMode) throw StateError('Local rides require debug mode.');
+      final app = await Firebase.initializeApp(
+        demoProjectId: 'demo-eds-staging',
+      );
+      auth = FirebaseAuth.instanceFor(app: app);
+      db = FirebaseFirestore.instanceFor(app: app);
+      await auth.useAuthEmulator('127.0.0.1', 9099);
+      db.useFirestoreEmulator('127.0.0.1', 8180);
+    } else {
+      await Firebase.initializeApp();
+      auth = FirebaseAuth.instance;
+      db = FirebaseFirestore.instance;
+    }
     runApp(const EdsApp());
   } catch (_) {
     runApp(
@@ -298,26 +313,30 @@ class _SignInState extends State<SignIn> {
                           : 'Create an account',
                     ),
                   ),
-                TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          byPhone = !byPhone;
-                          verification = null;
-                          status = '';
-                        }),
-                  child: Text(byPhone ? 'Use email' : 'Use phone'),
-                ),
-                const Divider(),
-                for (final entry in <String, Future<void> Function()>{
-                  'Google': googleLogin,
-                  'Apple': appleLogin,
-                  'Facebook': facebookLogin,
-                }.entries)
-                  OutlinedButton(
-                    onPressed: busy ? null : () => action(entry.value),
-                    child: Text('Continue with ${entry.key}'),
+                if (localRide)
+                  const Text('Local Firebase emulator • Test accounts only')
+                else ...[
+                  TextButton(
+                    onPressed: busy
+                        ? null
+                        : () => setState(() {
+                            byPhone = !byPhone;
+                            verification = null;
+                            status = '';
+                          }),
+                    child: Text(byPhone ? 'Use email' : 'Use phone'),
                   ),
+                  const Divider(),
+                  for (final entry in <String, Future<void> Function()>{
+                    'Google': googleLogin,
+                    'Apple': appleLogin,
+                    'Facebook': facebookLogin,
+                  }.entries)
+                    OutlinedButton(
+                      onPressed: busy ? null : () => action(entry.value),
+                      child: Text('Continue with ${entry.key}'),
+                    ),
+                ],
                 if (busy) const LinearProgressIndicator(),
                 if (status.isNotEmpty)
                   Padding(
@@ -397,6 +416,7 @@ class _DashboardState extends State<Dashboard> {
   @override
   void initState() {
     super.initState();
+    if (localRide) return;
     notifications = FirebaseMessaging.onMessage.listen((event) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -461,6 +481,7 @@ class _DashboardState extends State<Dashboard> {
   }
 
   Future<void> registerNotifications({bool prompt = true}) async {
+    if (localRide) return;
     try {
       final fcm = FirebaseMessaging.instance;
       if (prompt) {
@@ -934,6 +955,10 @@ class _TripDetailsState extends State<TripDetails> {
   late final Stream<DocumentSnapshot<Data>> reviews = review.snapshots();
 
   Future<void> openPayment(String? orderId) async {
+    if (localRide) {
+      notify(context, 'Payments are disabled for local rides.');
+      return;
+    }
     const configured = String.fromEnvironment(
       'ED_PAYMENT_ORIGIN',
       defaultValue: 'https://eds-transport-alberta.seasonalkrill3.chatgpt.site',

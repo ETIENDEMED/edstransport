@@ -3,6 +3,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('local rides offer only emulator email sign-in', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: SignIn()));
+    expect(find.text('Create an account'), findsOneWidget);
+    expect(
+      find.textContaining('Test accounts only'),
+      localRide ? findsOneWidget : findsNothing,
+    );
+    expect(find.text('Use phone'), localRide ? findsNothing : findsOneWidget);
+    expect(
+      find.text('Continue with Google'),
+      localRide ? findsNothing : findsOneWidget,
+    );
+  });
+
   test('trip status labels include a fallback for unknown states', () {
     expect(statusLabel('assigned'), 'Driver assigned');
     expect(statusLabel('en_route'), 'Driver en route');
@@ -14,9 +28,13 @@ void main() {
   testWidgets('delivery hides ride postal fields and changes destination', (
     tester,
   ) async {
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: Booking(uid: 'test', onBooked: () {})),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Booking(uid: 'test', onBooked: () {}),
+        ),
+      ),
+    );
     final postal = find.byWidgetPredicate(
       (widget) => widget is Field && widget.label.startsWith('Pickup postal'),
     );

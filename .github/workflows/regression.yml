@@ -24,6 +24,27 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - run: python tests/web.py -v
 
+  staging-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix firebase/functions
+      - run: python -m pip install -r tests/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: npm install --global firebase-tools@15.39.0
+      - run: bash tests/run-emulators.sh
+
   customer:
     runs-on: ubuntu-latest
     defaults:
@@ -36,4 +57,5 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter test
+      - run: flutter test --dart-define=ED_LOCAL_RIDE=true test/booking_test.dart
       - run: flutter analyze
