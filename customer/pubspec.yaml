@@ -23,4 +23,6 @@ flutter:
     - assets/eds-logo.webp
     - assets/eds-corolla.webp
 dev_dependencies:
+  flutter_test:
+    sdk: flutter
   flutter_lints: ^6.0.0

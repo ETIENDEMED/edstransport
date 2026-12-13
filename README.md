@@ -200,3 +200,26 @@ Code review was against the website source at revision `6a0e5f5e6c22222d37a94626
 | Scale and maintainability | Firestore details reach directly into UI and business transitions. | Customer trip reads begin at `customer/lib/main.dart:822`; several portal screens also access Firestore directly. Extract shared client interfaces, replace mutating calls with versioned authenticated operations, and move ownership and lifecycle controls to PostgreSQL policies and transactions. |
 
 Protect the migration with a CI workflow for web smoke checks, Flutter lint and tests, SQL policy tests, and provider-event replay cases. The current smoke scripts are workspace fixtures, so move the critical paths into the eventual project repository once the owner selects it.
+
+## Regression tests
+
+GitHub Actions runs three independent jobs on every push and pull request.
+You can also start Regression tests manually from Actions. Local file saves
+do not trigger the workflow. Run these commands from the repository root.
+
+```sh
+node --test tests/*.test.js
+python -m pip install -r tests/requirements.txt
+python -m playwright install chromium
+python tests/web.py -v
+(cd customer && flutter pub get && flutter test && flutter analyze)
+```
+
+Use Node 22, Python 3.12 and Flutter stable meeting the SDK requirements above.
+Set CHROMIUM to a local Chromium executable to skip the browser download.
+The browser tests serve website/ on loopback, substitute a disconnected Firebase
+config and block external requests. They check booking, scheduling and contact
+validation. Backend tests run fare calculations and trip handlers with in-memory
+documents. They do not verify Firestore rules, concurrent transactions, real
+sign-in, notifications or payments. The Flutter tests exercise booking fields
+and trip labels without initializing Firebase.
